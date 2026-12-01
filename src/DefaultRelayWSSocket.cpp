@@ -2,7 +2,9 @@
 #if (!defined(TARGET_OS_WATCH) || TARGET_OS_WATCH == 0)
 
 #include "braincloud/internal/DefaultRelayWSSocket.h"
+#include "braincloud/internal/LwsPendingConnect.h"
 
+#include <chrono>
 #include <cstring>
 #include <iostream>
 
@@ -126,16 +128,32 @@ namespace BrainCloud
             {
                 // Only ask for writable when there's data; asking every pass keeps lws_service from sleeping.
                 // send() wakes the thread with lws_cancel_service. The timeout only matters for lws v3.0.
+#if defined(BC_LWS_KICK_PENDING_CONNECT)
+                bool connectKicked = false;
+#endif
                 while (true)
                 {
                     bool wantWrite;
+                    bool connecting;
                     {
                         std::unique_lock<std::mutex> lock(_mutex);
                         if (!_isConnecting && !_isValid) break;
                         wantWrite = !_sendQueue.empty() && _pLws;
+                        connecting = _isConnecting && _pLws;
                     }
                     if (wantWrite)
                         lws_callback_on_writable_all_protocol(_pLwsContext, &relayWsProtocols[0]);
+#if defined(BC_LWS_KICK_PENDING_CONNECT)
+                    // Poll without blocking until the TCP connect lands, since lws won't wake for it.
+                    if (connecting && !connectKicked && !(connectKicked = lwsKickPendingConnect(_pLws)))
+                    {
+                        lws_service(_pLwsContext, -1);
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        continue;
+                    }
+#else
+                    (void)connecting;
+#endif
                     lws_service(_pLwsContext, 50);
                 }
             });
