@@ -15,7 +15,7 @@ Prerequisites:
 - git or downloaded zip archive of brainCloud
 - Visual Studio 17 2022. But everything after 2013 should work.
 - CMake https://cmake.org/
-- VCPKG https://vcpkg.io/en/ (If you plan on using OpenSSL on Windows)
+- vcpkg https://vcpkg.io/en/ (provides OpenSSL, see [TLS](#tls))
 
 Steps (Command lines are done in PowerShell):
 
@@ -33,51 +33,41 @@ Steps (Command lines are done in PowerShell):
    mkdir build
    cd build
    ```
-4. Generate the solution using cmake.
+4. Generate the solution using cmake with the vcpkg toolchain. The included preset reads the vcpkg folder from the `VCPKG` environment variable:
    ```bash
-   cmake ..
+   cmake --preset=windows-default ..
    ```
-   You may specify a Visual Studio version with the generator command:
+   Or pass the toolchain yourself:
    ```bash
-   cmake -G"Visual Studio 16 2019" ..
-   cmake -G"Visual Studio 17 2022" ..
-   ```    
-   Or if you are building for **UWP**, do the following instead:
+   cmake -G"Visual Studio 17 2022" -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md ..
+   ```
+   Or if you are building for **UWP** (no vcpkg needed, UWP has no RTT websocket), do the following instead:
    ```bash
     cmake -DCMAKE_SYSTEM_NAME=WindowsStore -DCMAKE_SYSTEM_VERSION="10.0" -DCMAKE_GENERATOR_PLATFORM=x64 -DBUILD_TESTS=ON ..
    ```
 5. From file explorer, `"explorer ."`, open `brainCloud.sln` in Visual Studio and build the **brainCloud** project with desired configuration. Release/Debug/static or shared libraries, etc..
 
 6. You may build brainCloud.lib at the shell commandline:
-  
+
    ```bash
-   cmake ..
    cmake --build . --target brainCloud
    ```
-   
-   
-## OpenSSL support 
 
+## TLS
 
-   You may also specify the flag `BC_USE_OPENSSL` to use OpenSSL as a TLS backend instead of mbedtls, if you are building with this flag on Windows, this requires that you use the VCPKG toolchain with CMake. 
-   To make things easier, we've provided a CMakePresets.json file so you would just need to use a preset to build with VCPKG.
-   **IMPORTANT**: You must have an environment variable with the label `VCPKG` set up that has the path of your VCPKG installation.
-   
-   - For Windows:
-   
-   Generate the solution like this:
+RTT and relay websockets use libwebsockets on **OpenSSL 3.5 or newer** on every platform (Android uses the OpenSSL bundled in `lib/android`). OpenSSL 3.5 negotiates TLS 1.3 with the post-quantum hybrid key exchange X25519MLKEM768 by default. CMake stops with an error if it only finds an older OpenSSL.
+
+- **vcpkg (recommended).** `vcpkg.json` lists OpenSSL, plus curl built on that same OpenSSL for Linux HTTP. Configure with the vcpkg toolchain and vcpkg builds them:
+   ```bash
+   cmake -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake ..
    ```
-	cmake --preset=windows-default -DBC_USE_OPENSSL=ON ..
-   ```
-   
-   - OpenSSL for Linux or Mac:
-   
-   You do not need VCPKG for this and can simply configure the project like this:
-   ```
-	cmake -DBC_USE_OPENSSL=ON ..
-   ```
-   
-   
+   Use the triplet `x64-windows-static-md` on Windows so OpenSSL links statically.
+- **Your own OpenSSL.** Set `OPENSSL_ROOT_DIR` to an OpenSSL 3.5+ install. On Linux, libcurl must be built against the same OpenSSL.
+
+Server certificates are verified against the operating system's trusted roots: the Windows certificate store, the macOS keychain (including roots added by an administrator or MDM), and the distribution's CA bundle on Linux (`SSL_CERT_FILE` overrides it).
+
+`SSL_ALLOW_SELFSIGNED` is a development-only option, off by default. When on, RTT accepts self-signed certificates and the `SSL_DISABLED` environment variable turns off curl's certificate checks. Never ship a build with it on.
+
 ## Build for Linux or Mac
 
 Prerequisis:
@@ -86,7 +76,8 @@ Prerequisis:
 - A C++ compiler
 - Ninja optional for faster build
 - CMake https://cmake.org/
-- libcurl-dev with openssl
+- vcpkg https://vcpkg.io/en/ (provides OpenSSL 3.5+ and curl, see [TLS](#tls))
+- uuid-dev and zlib on Linux
 - pthread
 
 Steps (Command lines are done in PowerShell):
@@ -105,9 +96,9 @@ Steps (Command lines are done in PowerShell):
    mkdir build
    cd build
    ```
-4. Generate the solution using cmake, and specify if you want Debug or Release.
+4. Generate the solution using cmake with the vcpkg toolchain, and specify if you want Debug or Release.
    ```bash
-   cmake -DCMAKE_BUILD_TYPE=Release ..
+   cmake -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake -DCMAKE_BUILD_TYPE=Release ..
    ```
    Or if you are generating for XCode, do the following:
    ```bash
@@ -135,7 +126,7 @@ Use cmake --help to see available generators. Then, use command eg.:
 1. Open the folder braincloud-cpp in CLion.
 2. Set CMake options in Clion > Settings... For Windows, set  
 ```
--DSSL_ALLOW_SELFSIGNED=ON -DCMAKE_GENERATOR_PLATFORM=x64
+-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_GENERATOR_PLATFORM=x64
 ```
 3. Select Build > Build 'brainCloud'
 Or, add brainCloud directly to your cmake project (see below).
@@ -173,6 +164,8 @@ Find the directory where the `CMakeLists.txt` resides. For example, if this is a
     target_include_directories(${PROJECT_NAME} ${includes})
     target_link_libraries(${PROJECT_NAME} ${libs})
     ```
+
+   brainCloud needs OpenSSL 3.5+ on desktop platforms (see [TLS](#tls)). With vcpkg, either add `openssl` (version 3.5.0 or newer, and `curl` with the `openssl` feature on Linux) to your own `vcpkg.json`, or point vcpkg at brainCloud's manifest with `-DVCPKG_MANIFEST_DIR=/path/to/braincloud-cpp`.
 
 4. **For Android apps only**, don't forget to add `INTERNET` permission to your `AndroidManifest.xml` or else brainCloud won't work.
    ```xml
@@ -348,9 +341,8 @@ To run unit tests locally, you can use the autobuild script runtests.sh or runte
 
 ## Attributions
 
-The brainCloud C++ windows library uses [libwebsockets v3.0.1](https://github.com/warmcat/libwebsockets/releases/tag/v3.0.1).
-Linux and Mac uses [libwebsockets v4.3-stable](https://github.com/warmcat/libwebsockets/commit/58af7b44).
-Also depends on [MBedTLS v2.8](https://github.com/ARMmbed/mbedtls.git).
+The brainCloud C++ library uses [libwebsockets v4.3-stable](https://github.com/warmcat/libwebsockets/commit/58af7b44) for RTT,
+on [OpenSSL](https://www.openssl.org/) 3.5 or newer (Apache License 2.0).
 And redistributes public domain library [JsonCpp](https://github.com/getbraincloud/braincloud-jsoncpp.git).
 
 ### Cocoapod Depenencies

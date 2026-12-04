@@ -6,7 +6,6 @@ endif()
 
 if (CMAKE_SYSTEM_NAME STREQUAL Android)
     set(ANDROID 1)
-    set(BC_USE_OPENSSL 1)
 endif()
 
 if (CMAKE_GENERATOR STREQUAL Xcode)
@@ -40,13 +39,8 @@ endif()
 # CMake options
 #=============================================================================
 option(BUILD_TESTS "brainCloud Unit Tests" OFF)
-option(USE_CURL_WIN "Force use libCurl on Win32" OFF)
-
-if(DEFINED SSL_ALLOW_SELFSIGNED)
-    set(SSL_ALLOW_SELFSIGNED 1)
-else()
-    set(SSL_ALLOW_SELFSIGNED 0)
-endif()
+# Development only: RTT accepts self-signed certificates. Never ship with this on.
+option(SSL_ALLOW_SELFSIGNED "Accept self-signed certificates for RTT (development only)" OFF)
 
 #=============================================================================
 # Definitions
@@ -66,10 +60,10 @@ if (UWP)
 endif()
 
 if (SSL_ALLOW_SELFSIGNED)
-    message("brainCloud Skipping certificate verification in RTT")
+    message(WARNING "brainCloud SSL_ALLOW_SELFSIGNED is on: RTT accepts self-signed certificates")
     add_definitions(-DBC_SSL_ALLOW_SELFSIGNED)
-    else()
-    message("brainCloud Building with certificates for RTT")
+else()
+    message("brainCloud Building with certificate verification for RTT")
 endif()
 
 # lets use libwebsockets by default
@@ -77,13 +71,6 @@ if (NOT UWP)
     set(USE_LIBWEBSOCKETS 1)
 else()
     add_definitions(-DLIBWEBSOCKETS_OFF)
-endif()
-
-if(BC_USE_OPENSSL)
-    message("brainCloud Building with OpenSSL TLS")
-    add_definitions(-DBC_MBEDTLS_OFF)
-else()
-    message("brainCloud Building with MbedTLS TLS")
 endif()
 
 #=============================================================================
@@ -122,7 +109,7 @@ if (APPLE)
             "src/apple/nsFileUploader.mm"
             "src/apple/nsPinger.mm"
             "src/apple/nsURLLoader.mm")
-elseif (MSVC AND NOT USE_CURL_WIN)
+elseif (WIN32)
     list(APPEND OS_SPECIFIC_INCS
             "include/braincloud/internal/win/XMLHTTPRequestCallback.h"
             "include/braincloud/internal/win/XMLHTTPRequestFileUploader.h"
@@ -149,10 +136,12 @@ if (USE_LIBWEBSOCKETS)
     list(APPEND OS_SPECIFIC_INCS
             "include/braincloud/internal/DefaultWebSocket.h"
             "include/braincloud/internal/IRelayWSSocket.h"
-            "include/braincloud/internal/DefaultRelayWSSocket.h")
+            "include/braincloud/internal/DefaultRelayWSSocket.h"
+            "include/braincloud/internal/TlsTrust.h")
     list(APPEND OS_SPECIFIC_SRCS
             "src/DefaultWebSocket.cpp"
-            "src/DefaultRelayWSSocket.cpp")
+            "src/DefaultRelayWSSocket.cpp"
+            "src/TlsTrust.cpp")
 endif()
 if (WIN32)
     list(APPEND OS_SPECIFIC_SRCS "src/win/Win32TCPSocket.cpp")
@@ -513,103 +502,33 @@ elseif (WIN32)
 				${BC_ZLIB}
 				bcrypt) # SecureRandom
 	
-    if (USE_CURL_WIN)
-        # pthread
-        include_directories(
-                "${BC_DIR}/lib/win32/pthread-w32-2-8-0/Pre-built.2/include")
-        add_definitions(-DWIN32 -D_LIB -DPTW32_STATIC_LIB)
-        find_library(BC_PTHREADW32_LIB pthreadVCE2
-                "${BC_DIR}/lib/win32/pthread-w32-2-8-0/Pre-built.2/lib")
-
-        # curl
-        add_definitions(-DCURL_STATICLIB)
-        include_directories("${BC_DIR}/lib/win32/curl-7.44.0/include")
-        find_library(BC_CURL_LIB_RELEASE libcurl_a.lib
-                "${BC_DIR}/lib/win32/curl-7.44.0/lib")
-        find_library(BC_CURL_LIB_DEBUG libcurl_a_debug.lib
-                "${BC_DIR}/lib/win32/curl-7.44.0/lib")
-		
-
-        list(APPEND libs general
-                ${Socket_LIBRARIES}
-                ${BC_PTHREADW32_LIB}
-                optimized ${BC_CURL_LIB_RELEASE}
-                debug ${BC_CURL_LIB_DEBUG})
-    else()
-        message(status "Using msxml6 socket library.")
-        find_package(Socket)
-        list(APPEND libs msxml6 ${Socket_LIBRARIES})
-    endif()
+    # HTTP goes through msxml6 (the OS TLS stack).
+    find_package(Socket)
+    list(APPEND libs msxml6 ${Socket_LIBRARIES})
 endif()
 
-# android uses openssl instead of tls (pre-built libwebsockets.a is linked above)
 if (USE_LIBWEBSOCKETS)
-    set(LWS_WITH_SSL ON CACHE BOOL "Enable SSL abstraction" FORCE)
-    # TLS
-    option(ENABLE_TESTING "" OFF)
-    option(ENABLE_PROGRAMS "" OFF)
-
-    add_compile_definitions(CACERTS_FILE_PATH="${CMAKE_SOURCE_DIR}/resources/cacerts.pem")
-    message("CMAKE_TOOLCHAIN_FILE: ${CMAKE_TOOLCHAIN_FILE}")
-
-	if (BC_USE_OPENSSL)
-
-        if(ANDROID)
-    		set(LWS_OPENSSL_LIBRARIES "${BC_DIR}/lib/android/libs/${ANDROID_ABI}/libssl.a;${BC_DIR}/lib/android/libs/${ANDROID_ABI}/libcrypto.a")
-	    	set(LWS_OPENSSL_INCLUDE_DIRS "${BC_DIR}/lib/android/include/")
-            set(OPENSSL_LIBRARIES "${BC_DIR}/lib/android/libs/${ANDROID_ABI}/libssl.a;${BC_DIR}/lib/android/libs/${ANDROID_ABI}/libcrypto.a")
-            set(OPENSSL_INCLUDE_DIRS "${BC_DIR}/lib/android/include/")
-            set(OPENSSL_FOUND 1)
-            option(LWS_SSL_CLIENT_USE_OS_CA_CERTS "SSL support should make use of the OS-installed CA root certs" OFF)
-        else()
-            # Point CMake to vcpkg for OpenSSL only
-            find_package(OpenSSL REQUIRED)
-
-            # Include dirs and libraries from vcpkg
-            set(LWS_OPENSSL_LIBRARIES $<BUILD_INTERFACE:${OPENSSL_LIBRARIES}>)
-            set(LWS_OPENSSL_INCLUDE_DIRS $<BUILD_INTERFACE:${OPENSSL_INCLUDE_DIR}>)
-            
-            include_directories($<BUILD_INTERFACE:${LWS_OPENSSL_INCLUDE_DIRS}>)
-            
-            # Force LWS to use OpenSSL
-            set(LWS_WITH_SSL ON CACHE BOOL "Use OpenSSL" FORCE)
-            set(LWS_WITH_MBEDTLS OFF CACHE BOOL "Disable MbedTLS" FORCE)
+    # RTT TLS is OpenSSL 3.5+ everywhere: TLS 1.3 with the post-quantum X25519MLKEM768 key exchange.
+    if (ANDROID)
+        set(LWS_OPENSSL_LIBRARIES "${BC_DIR}/lib/android/libs/${ANDROID_ABI}/libssl.a;${BC_DIR}/lib/android/libs/${ANDROID_ABI}/libcrypto.a")
+        set(LWS_OPENSSL_INCLUDE_DIRS "${BC_DIR}/lib/android/include/")
+        set(OPENSSL_LIBRARIES "${BC_DIR}/lib/android/libs/${ANDROID_ABI}/libssl.a;${BC_DIR}/lib/android/libs/${ANDROID_ABI}/libcrypto.a")
+        set(OPENSSL_INCLUDE_DIRS "${BC_DIR}/lib/android/include/")
+        set(OPENSSL_FOUND 1)
+        option(LWS_SSL_CLIENT_USE_OS_CA_CERTS "SSL support should make use of the OS-installed CA root certs" OFF)
+        message("brainCloud Building RTT with the bundled Android OpenSSL")
+    else()
+        find_package(OpenSSL 3.5)
+        if (NOT OPENSSL_FOUND)
+            message(FATAL_ERROR "brainCloud needs OpenSSL 3.5 or newer for RTT (found '${OPENSSL_VERSION}'). "
+                    "Configure with the vcpkg toolchain, which installs it from vcpkg.json, or set OPENSSL_ROOT_DIR.")
         endif()
+        list(APPEND libs OpenSSL::SSL OpenSSL::Crypto)
+        message("brainCloud Building RTT with OpenSSL ${OPENSSL_VERSION}")
+    endif()
 
-        option(LWS_WITH_SSL "Include SSL support (defaults to OpenSSL)" ON)
-        option(LWS_WITH_MBEDTLS "Disable MbedTLS" OFF)
-
-	else()
-		# TLS
-		option(ENABLE_TESTING "" OFF)
-		option(ENABLE_PROGRAMS "" OFF)
-
-        # mbedtls-2.28 (SHA1 is 1963d67e)
-        set(BC_MBEDTLS_DIR lib/mbedtls)
-
-		add_subdirectory("${BC_MBEDTLS_DIR}")
-
-		list(APPEND libs PUBLIC mbedtls mbedx509 mbedcrypto)
-		list(APPEND includes PUBLIC ${BC_MBEDTLS_DIR}/include/)
-				
-		set(LWS_WITH_MBEDTLS ON CACHE BOOL "Use MbedTLS" FORCE)
-		
-		set(LWS_MBEDTLS_INCLUDE_DIRS "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/${BC_MBEDTLS_DIR}/include>")
-        if(WIN32)
-            set(LWS_MBEDTLS_LIBRARIES
-                    "${CMAKE_CURRENT_BINARY_DIR}/${BC_MBEDTLS_DIR}/library/$<CONFIG>/mbedtls.lib"
-                    "${CMAKE_CURRENT_BINARY_DIR}/${BC_MBEDTLS_DIR}/library/$<CONFIG>/mbedcrypto.lib"
-                    "${CMAKE_CURRENT_BINARY_DIR}/${BC_MBEDTLS_DIR}/library/$<CONFIG>/mbedx509.lib"
-                    CACHE STRING "MbedTLS libraries" FORCE
-                )
-        elseif(XCODE)
-            set(LWS_MBEDTLS_LIBRARIES "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>/${BC_MBEDTLS_DIR}/library/$CONFIGURATION$EFFECTIVE_PLATFORM_NAME/libmbedtls.a;$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>/${BC_MBEDTLS_DIR}/library/$CONFIGURATION$EFFECTIVE_PLATFORM_NAME/libmbedcrypto.a;$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>/${BC_MBEDTLS_DIR}/library/$CONFIGURATION$EFFECTIVE_PLATFORM_NAME/libmbedx509.a")
-        else()
-            set(LWS_MBEDTLS_LIBRARIES "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>/${BC_MBEDTLS_DIR}/library/libmbedtls.a;$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>/${BC_MBEDTLS_DIR}/library/libmbedcrypto.a;$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>/${BC_MBEDTLS_DIR}/library/libmbedx509.a")
-        endif()
-		
-		message("LWS Configured with MBEDTLS")
-	endif()
+    set(LWS_WITH_SSL ON CACHE BOOL "Use OpenSSL" FORCE)
+    set(LWS_WITH_MBEDTLS OFF CACHE BOOL "Use OpenSSL, not mbedTLS" FORCE)
 
     # LibWebSockets
 	set(BC_LWS_DIR lib/libwebsockets)
@@ -634,19 +553,27 @@ if (USE_LIBWEBSOCKETS)
 
     add_subdirectory("${BC_LWS_DIR}")
 
+    # lws publishes OpenSSL's include dir; vcpkg puts it under the build dir, which CMake won't export.
+    if (NOT ANDROID AND OPENSSL_INCLUDE_DIR)
+        get_target_property(_bc_lws_incs websockets INTERFACE_INCLUDE_DIRECTORIES)
+        if (_bc_lws_incs)
+            set(_bc_lws_fixed "")
+            foreach(_bc_inc IN LISTS _bc_lws_incs)
+                if (_bc_inc STREQUAL OPENSSL_INCLUDE_DIR)
+                    list(APPEND _bc_lws_fixed "$<BUILD_INTERFACE:${_bc_inc}>")
+                else()
+                    list(APPEND _bc_lws_fixed "${_bc_inc}")
+                endif()
+            endforeach()
+            set_target_properties(websockets PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${_bc_lws_fixed}")
+        endif()
+    endif()
+
     # turn off 'treat warnings as errors' for libwebsockets in msvc solution (errors on 'size_t' as 'int')
     if (MSVC)
        target_compile_options(websockets PRIVATE /WX-)
-       if (NOT BC_USE_OPENSSL)
-           target_compile_options(mbedtls PRIVATE /WX-)
-           target_compile_options(mbedcrypto PRIVATE /WX-)
-       endif()
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT ANDROID)
        target_compile_options(websockets PRIVATE -Wno-unused-but-set-variable -Wno-typedef-redefinition)
-       if (NOT BC_USE_OPENSSL)
-          target_compile_options(mbedtls PRIVATE -Wno-unused-but-set-variable)
-          target_compile_options(mbedcrypto PRIVATE -Wno-unused-but-set-variable)
-       endif()
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         target_compile_options(websockets PRIVATE -Wno-typedef-redefinition)
     endif()
