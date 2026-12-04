@@ -12,6 +12,7 @@ extern "C" FILE * __cdecl __iob_func(void) { return _iob; }
 
 
 #include "braincloud/internal/nix/cURLFileUploader.h"
+#include "braincloud/internal/nix/cURLTls.h"
 
 #if defined(__APPLE__) && !defined(HG_PLATFORM_BB)
 #include "TargetConditionals.h"
@@ -385,10 +386,7 @@ namespace BrainCloud
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, fileUploader);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWriteCallback);
         
-        // TODO: preston - this is present in the curl loader as well
-        // We should definitely be doing a more valid SSL check!
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, (long)0);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, (long)0);
+        configureCurlTls(curl);
         
         // if set, configure low transfer rate timeout
         if (fileUploader->_uploadLowTransferRateTimeoutSecs > 0)
