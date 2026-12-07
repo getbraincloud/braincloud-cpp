@@ -3,6 +3,7 @@
 
 #include "braincloud/internal/DefaultRelayWSSocket.h"
 #include "braincloud/internal/LwsPendingConnect.h"
+#include "braincloud/internal/TlsTrust.h"
 
 #include <chrono>
 #include <cstring>
@@ -70,12 +71,6 @@ namespace BrainCloud
             info.gid = -1;
             info.uid = -1;
             info.options = LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT;
-            if (useSSL)
-            {
-                #if (LWS_LIBRARY_VERSION_MAJOR >= 4) && !defined(BC_SSL_ALLOW_SELFSIGNED) && defined(LWS_WITH_MBEDTLS)
-                    info.client_ssl_ca_filepath = CACERTS_FILE_PATH;
-                #endif
-            }
 
             std::unique_lock<std::mutex> lock(relayWsContextMutex);
             _pLwsContext = lws_create_context(&info);
@@ -184,6 +179,8 @@ namespace BrainCloud
             case LWS_CALLBACK_CLIENT_ESTABLISHED:
             {
                 if (!pSocket) return -1;
+                if (SSL* ssl = lws_get_ssl(wsi))
+                    std::cout << "Relay WS TLS: " << TlsTrust::describe(ssl) << std::endl;
                 pSocket->onConnect();
                 break;
             }
@@ -197,6 +194,12 @@ namespace BrainCloud
             {
                 if (!pSocket) return -1;
                 pSocket->processSendQueue();
+                break;
+            }
+            case LWS_CALLBACK_OPENSSL_LOAD_EXTRA_CLIENT_VERIFY_CERTS:
+            {
+                // Sent with a placeholder wsi, so there's no pSocket here.
+                TlsTrust::addSystemRoots((SSL_CTX*)user);
                 break;
             }
             default:

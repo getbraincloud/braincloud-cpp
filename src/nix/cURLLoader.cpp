@@ -20,6 +20,7 @@
 
 #include "curl/curl.h"
 #include "braincloud/internal/nix/cURLLoader.h"
+#include "braincloud/internal/nix/cURLTls.h"
 #include "braincloud/internal/URLRequestMethod.h"
 #include "braincloud/http_codes.h"
 #include <stdio.h>
@@ -449,13 +450,7 @@ namespace BrainCloud
 				std::cout << "set CA info to : " << caPath << std::endl;
 			}
 #endif
-			const char* disableSSL = std::getenv("SSL_DISABLED");
-			if(disableSSL){
-				curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, (long)0);
-				curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, (long)0);
-			}
-            //curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, (long)0);
-            //curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, (long)0);
+			configureCurlTls(curl);
 
             //curl_easy_setopt(curl, CURLOPT_DEBUGFUNCTION, my_trace);
             curl_easy_setopt(curl, CURLOPT_VERBOSE, 1L);
