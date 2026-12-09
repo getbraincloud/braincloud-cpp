@@ -5,6 +5,7 @@
 #include "braincloud/IRTTCallback.h"
 #include "braincloud/IRTTConnectCallback.h"
 #include "braincloud/internal/ITCPSocket.h"
+#include "braincloud/internal/DirectConnector.h"
 #if (!defined(TARGET_OS_WATCH) || TARGET_OS_WATCH == 0)
 #include "braincloud/internal/IWebSocket.h"
 #endif
@@ -16,6 +17,35 @@
 
 namespace BrainCloud
 {
+    namespace
+    {
+        constexpr bool DEFAULT_DIRECT_LOCAL_ADDRESSES =
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS
+            false;
+#else
+            true;
+#endif
+    }
+
+    // The request holds a callback for this particular probe. Late answers can update
+    // only their original status, which RTT drops at opt-out or disconnect.
+    struct RTTComms::NatStatus : IServerCallback
+    {
+        std::atomic<const char*> state{"Testing"};
+        StunClient::Report report;
+        bool reported = false;
+
+        void serverCallback(ServiceName, ServiceOperation, const std::string&) override
+        {
+            state = "Accepted";
+        }
+
+        void serverError(ServiceName, ServiceOperation, int, int, const std::string&) override
+        {
+            state = "Failed";
+        }
+    };
+
     RTTComms::RTTCallback::RTTCallback(RTTCallbackType type)
         : _type(type)
     {
@@ -41,7 +71,12 @@ namespace BrainCloud
     }
 
     RTTComms::RTTComms(BrainCloudClient* client)
-        : _isInitialized(false)
+        : _directIncludeLocalAddresses(DEFAULT_DIRECT_LOCAL_ADDRESSES)
+        , _directConnector(new DirectConnector([this](const ServiceOperation& operation, const Json::Value& data) {
+            if (_directRttConnected && _client->isAuthenticated())
+                _client->sendRequest(new ServerCall(ServiceName::Lobby, operation, data, this));
+        }))
+        , _isInitialized(false)
         , _client(client)
         , _loggingEnabled(false)
         , _connectCallback(NULL)
@@ -71,6 +106,8 @@ namespace BrainCloud
 #if RTTCOMMS_LOG_EVERY_METHODS
         std::cout << "VERBOSE: RTTComms::initialize" << std::endl;
 #endif
+        enableDirectConnect(false);
+        _directIncludeLocalAddresses = DEFAULT_DIRECT_LOCAL_ADDRESSES;
         _isInitialized = true;
     }
 
@@ -88,6 +125,7 @@ namespace BrainCloud
         std::cout << "VERBOSE: RTTComms::shutdown" << std::endl;
 #endif
         resetCommunication();
+        _directConnectEnabled = false;
         _isInitialized = false;
     }
 
@@ -96,10 +134,15 @@ namespace BrainCloud
 #if RTTCOMMS_LOG_EVERY_METHODS
         std::cout << "VERBOSE: RTTComms::resetCommunication" << std::endl;
 #endif
+        _directRttConnected = false;
+        cancelDirectProbe();
+        _stun = {};
+        _directConnector->disconnect();
         if (isRTTEnabled())
         {
             _rttConnectionStatus = BrainCloudRTT::RTTConnectionStatus::Disconnecting;
             closeSocket();
+            _directRttConnected = false;
             _eventQueueMutex.lock();
             _callbackEventQueue.clear();
             _eventQueueMutex.unlock();
@@ -210,6 +253,107 @@ namespace BrainCloud
         return _connectionId;
     }
 
+    void RTTComms::enableDirectConnect(bool enable)
+    {
+        enable = enable && StunClient::supportsUdp();
+        if (enable == _directConnectEnabled) return;
+        _directConnectEnabled = enable;
+        if (enable)
+        {
+            startDirectProbe();
+            return;
+        }
+
+        const bool withdraw = _natReported && _directRttConnected && _client->isAuthenticated();
+        cancelDirectProbe();
+        if (withdraw) sendNatReport(StunClient::Report{});
+    }
+
+    bool RTTComms::isDirectConnectEnabled() const
+    {
+        return _directConnectEnabled;
+    }
+
+    void RTTComms::setDirectConnectLocalAddresses(bool include)
+    {
+        _directIncludeLocalAddresses = include;
+    }
+
+    bool RTTComms::getDirectConnectLocalAddresses() const
+    {
+        return _directIncludeLocalAddresses;
+    }
+
+    std::unique_ptr<DirectConnection> RTTComms::takeDirectConnection(const std::string& lobbyId)
+    {
+        return _directConnector->takeConnection(lobbyId);
+    }
+
+    DirectStatus RTTComms::getDirectAttemptStatus(std::chrono::steady_clock::time_point now) const
+    {
+        return _directConnector->status(now);
+    }
+
+    void RTTComms::fillDirectNetworkStatus(Json::Value& status) const
+    {
+        status["enabled"] = _directConnectEnabled;
+        status["networkTest"] = _natStatus ? _natStatus->state.load() : "None";
+        const bool reported = _natStatus && _natStatus->reported;
+        status["udp"] = reported && _natStatus->report.udp;
+        if (reported) status["natMapping"] = _natStatus->report.mapping;
+    }
+
+    void RTTComms::startDirectProbe()
+    {
+        if (_directConnectEnabled && _directRttConnected && !_directProbe && !_natReported &&
+            !_stun.host.empty() && _client->isAuthenticated())
+        {
+            _natStatus = std::make_shared<NatStatus>();
+            _directProbe = StunClient::Probe::start(_stun);
+        }
+    }
+
+    void RTTComms::cancelDirectProbe()
+    {
+        if (_directProbe) _directProbe->cancelled = true;
+        _directProbe.reset();
+        _natStatus.reset();
+        _natReported = false;
+    }
+
+    void RTTComms::updateDirectProbe()
+    {
+        if (!_directRttConnected || !_client->isAuthenticated())
+        {
+            cancelDirectProbe();
+            return;
+        }
+
+        if (_directProbe && _directProbe->finished)
+        {
+            const auto report = _directProbe->report;
+            _directProbe.reset();
+            _natReported = true;
+            sendNatReport(report);
+        }
+    }
+
+    void RTTComms::sendNatReport(const StunClient::Report& report)
+    {
+        Json::Value data(Json::objectValue);
+        data["natInfo"] = report.toNatInfo();
+        auto* request = new ServerCall(ServiceName::RTTRegistration, ServiceOperation::SetNatInfo,
+                                       data, this);
+        if (_natStatus)
+        {
+            _natStatus->state = "Sent";
+            _natStatus->report = report;
+            _natStatus->reported = true;
+            request->setOwnedCallback(_natStatus);
+        }
+        _client->sendRequest(request);
+    }
+
     void RTTComms::runCallbacks()
     {
 #if RTTCOMMS_LOG_EVERY_METHODS
@@ -224,11 +368,12 @@ namespace BrainCloud
 
         for (int i = 0; i < (int)eventsCopy.size(); ++i)
         {
-            const RTTCallback& callback = eventsCopy[i];
+            RTTCallback& callback = eventsCopy[i];
             switch (callback._type)
             {
                 case RTTCallbackType::ConnectSuccess:
                 {
+                    startDirectProbe();
                     if (_connectCallback)
                     {
                         _connectCallback->rttConnectSuccess();
@@ -245,6 +390,12 @@ namespace BrainCloud
                 }
                 case RTTCallbackType::Event:
                 {
+                    const bool privateEvent = DirectConnector::isPrivateEvent(callback._json);
+                    if (_directConnector->filterEvent(callback._json, _directConnectEnabled,
+                                                      _stun, _directIncludeLocalAddresses))
+                        break;
+                    if (privateEvent)
+                        callback._message = Json::FastWriter().write(callback._json);
                     std::string serviceName = callback._json["service"].asString();
                     std::map<std::string, IRTTCallback*>::iterator it = _callbacks.find(serviceName);
                     if (it != _callbacks.end())
@@ -255,6 +406,11 @@ namespace BrainCloud
                 }
             }
         }
+        updateDirectProbe();
+        if (_directRttConnected && _client->isAuthenticated())
+            _directConnector->update(_directConnectEnabled);
+        else
+            _directConnector->disconnect();
     }
 
     void RTTComms::registerRTTCallback(const ServiceName& serviceName, IRTTCallback* callback)
@@ -291,7 +447,7 @@ namespace BrainCloud
 #if RTTCOMMS_LOG_EVERY_METHODS
         std::cout << "VERBOSE: RTTComms::serverCallback()" << serviceName.getValue() << ", " << serviceOperation.getValue() << ", " << jsonData << std::endl;
 #endif
-        if (serviceName == ServiceName::RTTRegistration)
+        if (serviceName == ServiceName::RTTRegistration && serviceOperation == ServiceOperation::RequestClientConnection)
         {
             Json::Reader reader;
             Json::Value json;
@@ -305,6 +461,20 @@ namespace BrainCloud
 #if RTTCOMMS_LOG_EVERY_METHODS
         std::cout << "VERBOSE: RTTComms::serverError()" << serviceName.getValue() << ", " << serviceOperation.getValue() << ", " << statusCode << ", " << reasonCode << ", " << jsonError << std::endl;
 #endif
+        if (serviceOperation == ServiceOperation::SendDirectConnectCandidates ||
+            serviceOperation == ServiceOperation::DirectConnectResult)
+        {
+            if (_loggingEnabled)
+                std::cout << "Direct Connect " << serviceOperation.getValue() << " failed: "
+                          << statusCode << " " << reasonCode << std::endl;
+            return;
+        }
+        if (serviceOperation == ServiceOperation::SetNatInfo)
+        {
+            if (_loggingEnabled)
+                std::cout << "Direct Connect NAT report rejected: " << statusCode << " " << reasonCode << std::endl;
+            return;
+        }
         if (_connectCallback)
         {
             _connectCallback->rttConnectFailure(jsonError);
@@ -319,6 +489,10 @@ namespace BrainCloud
         if (serviceOperation == ServiceOperation::RequestClientConnection)
         {
             const Json::Value& data = jsonData["data"];
+            _directRttConnected = false;
+            cancelDirectProbe();
+            _directConnector->disconnect();
+            _stun = StunClient::readConfiguration(data["stun"]);
             _endpoint = getEndpointToUse(data["endpoints"]);
             if (_endpoint.isNull())
             {
@@ -574,6 +748,7 @@ namespace BrainCloud
             }
 
             std::unique_lock<std::mutex> lock(_socketMutex);
+            _directRttConnected = false;
             _receivingRunning = false;
             _threadsCondition.notify_one();
         });
@@ -616,11 +791,6 @@ namespace BrainCloud
 
     void RTTComms::onRecv(const std::string& message)
     {
-        if (_loggingEnabled)
-        {
-            std::cout << "RTT RECV: " << message << std::endl;
-        }
-
         Json::Reader reader;
         Json::Value jsonData;
         if (!reader.parse(message, jsonData))
@@ -629,15 +799,21 @@ namespace BrainCloud
             return;
         }
 
-        std::string serviceName = jsonData["service"].asString();
-        printf("  serviceName: %s, %s\n", serviceName.c_str(), message.c_str());
+        if (_loggingEnabled)
+        {
+            const bool privateEvent = DirectConnector::isPrivateEvent(jsonData);
+            std::cout << "RTT RECV: "
+                      << (privateEvent ? jsonData["operation"].asString() : message) << std::endl;
+        }
         processRttMessage(jsonData, message);
     }
 
     void RTTComms::processRttMessage(const Json::Value& json, const std::string& message)
     {
 #if RTTCOMMS_LOG_EVERY_METHODS
-        std::cout << "VERBOSE: RTTComms::processRttMessage(" << message << std::endl;
+        std::cout << "VERBOSE: RTTComms::processRttMessage("
+                  << (DirectConnector::isPrivateEvent(json) ? json["operation"].asString() : message)
+                  << std::endl;
 #endif
         std::string serviceName = json["service"].asString();
         std::string operation = json["operation"].asString();
@@ -651,11 +827,13 @@ namespace BrainCloud
                 startHeartbeat();
 
                 _eventQueueMutex.lock();
+                _directRttConnected = true;
                 _callbackEventQueue.push_back(RTTCallback(RTTCallbackType::ConnectSuccess));
                 _eventQueueMutex.unlock();
             }
             else if (operation == "DISCONNECT")
             {
+                _directRttConnected = false;
                 _disconnectedWithReason = true;
                 _disconnectReasonMessage = json["data"]["reason"].asString();
                 _disconnectReasonCode = json["data"]["reasonCode"].asInt();

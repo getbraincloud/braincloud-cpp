@@ -11,6 +11,7 @@
 #include "braincloud/internal/IRelayWSSocket.h"
 #endif
 #include "braincloud/internal/RelayComms.h"
+#include "braincloud/internal/DirectMeshTransport.h"
 
 #include <algorithm>
 #include <iostream>
@@ -103,6 +104,7 @@ namespace BrainCloud
 
     void RelayComms::initialize()
     {
+        enableDirectStatus(false);
         m_isInitialized = true;
     }
 
@@ -119,6 +121,7 @@ namespace BrainCloud
 
     void RelayComms::resetCommunication()
     {
+        m_heldDirectMesh.reset();
         socketCleanup();
     }
 
@@ -132,14 +135,24 @@ namespace BrainCloud
         if (!m_client->isAuthenticated() || m_client->isKillswitchEngaged())
         {
             printf("Relay: Connect called before calling authentication request. Disabling Relay.");
+            m_pRelayConnectCallback = callback;
+            m_endMatchRequested = false;
+            m_disconnectRequested = false;
             queueErrorEvent("Relay: Connect called before calling authentication request. Disabling Relay.");
             return;
         }
 
-        if (m_isSocketConnected)
+        const auto now = std::chrono::steady_clock::now();
+        if (m_directMesh && !m_endMatchRequested)
         {
-            socketCleanup();
+            if (connectionType == eRelayConnectionType::DIRECT && m_directMesh->lobbyId() == lobbyId)
+            {
+                m_pRelayConnectCallback = callback;
+                return;
+            }
+            m_directMesh->disconnect(now);
         }
+        if (m_pSocket || m_directMesh) socketCleanup();
 
         m_connectionType = connectionType;
         m_connectOptions.host = host;
@@ -161,7 +174,9 @@ namespace BrainCloud
         m_recvPacketId.clear();
         m_reliables.clear();
         m_orderedReliablePackets.clear();
-        m_eventPool.reclaim();
+        // A callback can start a new connection while the previous event batch is being delivered.
+        for (auto* event : m_events) m_eventPool.free(event);
+        m_events.clear();
         m_packetPool.reclaim();
         m_rsmgHistory.clear();
         m_trackedPacketIds.clear();
@@ -169,6 +184,33 @@ namespace BrainCloud
 
         switch (m_connectionType)
         {
+        case eRelayConnectionType::DIRECT:
+        {
+            auto connection = m_client->getRTTComms()->takeDirectConnection(lobbyId);
+            if (!connection && m_heldDirectMesh && m_heldDirectMesh->lobbyId() == lobbyId)
+                connection = m_heldDirectMesh->takeResumeTicket(now);
+            m_heldDirectMesh.reset();
+            if (!connection)
+            {
+                m_connectionType = eRelayConnectionType::INVALID;
+                queueErrorEvent("Relay: no paired Direct Connect socket for this lobby");
+                break;
+            }
+            m_cxId = m_client->getRttConnectionId();
+            m_directMesh.reset(new DirectMeshTransport(std::move(connection), m_cxId,
+                m_client->getBrainCloudClientVersion(),
+                [this](int netId, const uint8_t* data, int size) { queueRelayEvent(netId, data, size); },
+                [this](const Json::Value& message) {
+                    onSystemMessage(message, Json::FastWriter().write(message));
+                },
+                [this](const ServiceOperation& operation, const Json::Value& data) {
+                    if (m_client->isAuthenticated())
+                        m_client->sendRequest(new ServerCall(ServiceName::Lobby, operation, data, nullptr));
+                }));
+            m_directMesh->setPingInterval(m_pingInterval);
+            m_directMesh->start(now);
+            break;
+        }
         case eRelayConnectionType::TCP:
         {
             m_pSocket = IRelayTCPSocket::create(host, port, MAX_PACKET_SIZE);
@@ -203,6 +245,11 @@ namespace BrainCloud
 
     void RelayComms::endMatch(const Json::Value &jsonPayload)
     {
+        if (m_directMesh)
+        {
+            m_directMesh->endMatch(jsonPayload, std::chrono::steady_clock::now());
+            return;
+        }
         if (!m_isSocketConnected)
             return;
 
@@ -211,6 +258,15 @@ namespace BrainCloud
 
     void RelayComms::disconnect()
     {
+        if (m_directMesh)
+        {
+            // END_MATCH retains its socket briefly to finish sending acknowledgements.
+            if (m_endMatchRequested) return;
+            m_directMesh->disconnect(std::chrono::steady_clock::now());
+            m_heldDirectMesh = std::move(m_directMesh);
+            socketCleanup();
+            return;
+        }
         if (!m_isSocketConnected)
             return;
 
@@ -224,6 +280,8 @@ namespace BrainCloud
         m_isConnected = false;
         m_isSocketConnected = false;
         m_resendConnectRequest = false;
+        m_connectionType = eRelayConnectionType::INVALID;
+        m_directMesh.reset();
 
         // Close socket
         delete m_pSocket;
@@ -243,9 +301,19 @@ namespace BrainCloud
         return m_isConnected;
     }
 
+    bool RelayComms::resumeDirect()
+    {
+        return m_directMesh && m_isConnected && m_directMesh->resume(std::chrono::steady_clock::now());
+    }
+
+    eRelayConnectionType RelayComms::getConnectionType() const
+    {
+        return m_connectionType;
+    }
+
     int RelayComms::getPing() const
     {
-        return m_ping;
+        return m_directMesh ? m_directMesh->ping() : m_ping;
     }
 
     void RelayComms::setPingInterval(int intervalSeconds)
@@ -255,6 +323,7 @@ namespace BrainCloud
             intervalSeconds /= 1000;
         }
         m_pingInterval = std::chrono::seconds(intervalSeconds);
+        if (m_directMesh) m_directMesh->setPingInterval(m_pingInterval);
     }
 
     const std::string &RelayComms::getOwnerProfileId() const
@@ -318,11 +387,79 @@ namespace BrainCloud
     void RelayComms::registerSystemCallback(IRelaySystemCallback *callback)
     {
         m_pSystemCallback = callback;
+        m_lastDirectStatusKey = Json::Value();
     }
 
     void RelayComms::deregisterSystemCallback()
     {
         m_pSystemCallback = nullptr;
+    }
+
+    void RelayComms::enableDirectStatus(bool enable)
+    {
+        m_directStatusEnabled = enable;
+        m_lastDirectStatusKey = Json::Value();
+    }
+
+    bool RelayComms::isDirectStatusEnabled() const
+    {
+        return m_directStatusEnabled;
+    }
+
+    void RelayComms::updateDirectStatus(std::chrono::steady_clock::time_point now)
+    {
+        if (!m_directStatusEnabled || !m_pSystemCallback) return;
+        if (!m_lastDirectStatusKey.isNull() && now - m_lastDirectStatusCheck < std::chrono::milliseconds(100))
+            return;
+        m_lastDirectStatusCheck = now;
+
+        const auto* rtt = m_client->getRTTComms();
+        auto direct = m_directMesh && m_isConnected ? m_directMesh->status(now) : rtt->getDirectAttemptStatus(now);
+        std::sort(direct.peers.begin(), direct.peers.end(), [](const DirectPeerStatus& a, const DirectPeerStatus& b) {
+            return a.netId < b.netId;
+        });
+
+        Json::Value event(Json::objectValue);
+        rtt->fillDirectNetworkStatus(event);
+        event["op"] = "DIRECT_STATUS";
+        event["stage"] = direct.stage;
+        if (!direct.lobbyId.empty()) event["lobbyId"] = direct.lobbyId;
+        if (!direct.lastEvent.empty()) event["lastEvent"] = direct.lastEvent;
+
+        // RTT and timers refresh at most once a second. Stage and peer state changes
+        // use the shorter check interval, so a busy link does not publish every frame.
+        Json::Value key = event;
+        key["peers"] = Json::Value(Json::arrayValue);
+        for (const auto& peer : direct.peers)
+        {
+            Json::Value entry;
+            entry["netId"] = peer.netId;
+            entry["state"] = peer.state;
+            key["peers"].append(entry);
+        }
+
+        const std::string stage = direct.stage;
+        const bool timed = stage == "Gathering" || stage == "Punching" || stage == "Connected";
+        if (key == m_lastDirectStatusKey && (!timed || now - m_lastDirectStatusEvent < std::chrono::seconds(1)))
+            return;
+
+        m_lastDirectStatusKey = std::move(key);
+        m_lastDirectStatusEvent = now;
+        event["msLeft"] = direct.msLeft;
+        event["peers"] = Json::Value(Json::arrayValue);
+        for (const auto& peer : direct.peers)
+        {
+            Json::Value entry;
+            entry["cxId"] = peer.cxId;
+            const auto profile = extractProfileIdFromCxId(peer.cxId);
+            if (!profile.empty()) entry["profileId"] = profile;
+            entry["netId"] = peer.netId;
+            entry["state"] = peer.state;
+            entry["rttMs"] = peer.rttMs;
+            entry["silentMs"] = peer.silentMs;
+            event["peers"].append(entry);
+        }
+        queueSystemEvent(Json::FastWriter().write(event), EventType::DirectStatus);
     }
 
     Json::Value RelayComms::buildConnectionRequest()
@@ -345,10 +482,19 @@ namespace BrainCloud
             return;
         if (playerMask == 0)
             return;
-        if (size > 1024)
+        if (size > MAX_PACKET_SIZE)
         {
+            if (m_directMesh) m_directMesh->disconnect(std::chrono::steady_clock::now());
             socketCleanup();
-            queueErrorEvent("Relay Error: Packet is too big " + std::to_string(size) + " > max 1024");
+            queueErrorEvent("Relay Error: Packet is too big " + std::to_string(size) + " > max " + std::to_string(MAX_PACKET_SIZE));
+            return;
+        }
+
+        if (m_directMesh)
+        {
+            if (size >= 0)
+                m_directMesh->send(data, static_cast<size_t>(size), playerMask, reliable, ordered,
+                    static_cast<unsigned>(channel), std::chrono::steady_clock::now());
             return;
         }
 
@@ -625,7 +771,11 @@ namespace BrainCloud
         Json::Value json;
         Json::Reader reader;
         reader.parse(jsonString, json);
+        onSystemMessage(json, jsonString);
+    }
 
+    void RelayComms::onSystemMessage(const Json::Value& json, const std::string& jsonString)
+    {
         auto op = json["op"].asString();
         if (op == "CONNECT")
         {
@@ -695,7 +845,8 @@ namespace BrainCloud
         else if (op == "END_MATCH")
         {
             m_endMatchRequested = true;
-            socketCleanup();
+            if (m_directMesh) m_isConnected = false;
+            else socketCleanup();
         }
 
         queueSystemEvent(jsonString);
@@ -921,6 +1072,18 @@ namespace BrainCloud
     {
         auto now = std::chrono::steady_clock::now();
 
+        if (m_heldDirectMesh)
+        {
+            m_heldDirectMesh->update(now);
+            if (m_heldDirectMesh->closed()) m_heldDirectMesh.reset();
+        }
+
+        if (m_directMesh)
+        {
+            m_directMesh->update(now);
+            if (m_directMesh->closed()) socketCleanup();
+        }
+
         // Update socket
         if (m_pSocket)
         {
@@ -1030,6 +1193,8 @@ namespace BrainCloud
             }
         }
 
+        updateDirectStatus(now);
+
         // Perform event callbacks
         {
             m_eventsCopy = m_events;
@@ -1054,6 +1219,9 @@ namespace BrainCloud
                         m_pRelayConnectCallback->relayConnectFailure(pEvent->message);
                     }
                     break;
+                case EventType::DirectStatus:
+                    if (!m_directStatusEnabled) break;
+                    // Fall through
                 case EventType::System:
                     if (m_pSystemCallback)
                     {
@@ -1101,10 +1269,10 @@ namespace BrainCloud
         m_events.push_back(pEvent);
     }
 
-    void RelayComms::queueSystemEvent(const std::string &jsonString)
+    void RelayComms::queueSystemEvent(const std::string &jsonString, EventType type)
     {
         auto pEvent = m_eventPool.alloc();
-        pEvent->type = EventType::System;
+        pEvent->type = type;
         pEvent->message = jsonString;
         m_events.push_back(pEvent);
     }
@@ -1114,7 +1282,8 @@ namespace BrainCloud
         auto pEvent = m_eventPool.alloc();
         pEvent->type = EventType::Relay;
         pEvent->netId = netId;
-        pEvent->data.assign(pData, pData + size);
+        if (size > 0) pEvent->data.assign(pData, pData + size);
+        else pEvent->data.clear();
         m_events.push_back(pEvent);
     }
 };

@@ -54,6 +54,15 @@ Pod::Spec.new do |s|
         'USER_HEADER_SEARCH_PATHS' => '"${PODS_TARGET_SRCROOT}/include" "${PODS_TARGET_SRCROOT}/include/braincloud/internal/apple"'
   }
 
+  s.default_subspecs = :none
+  s.subspec 'DirectConnectEncryption' do |encryption|
+    encryption.source_files = 'src/apple/BrainCloudDirectCrypto.swift'
+    encryption.swift_versions = ['5.0']
+    encryption.pod_target_xcconfig = {
+      'GCC_PREPROCESSOR_DEFINITIONS' => '$(inherited) BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION BC_DIRECT_PACKET_CRYPTOKIT'
+    }
+  end
+
   # ――― Project Linking ―――――――――――――――――――――――――――――――――――――――――――――――――――――――――― #
 
   s.libraries               = 'c++', 'z'

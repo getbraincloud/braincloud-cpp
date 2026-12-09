@@ -376,6 +376,7 @@ namespace BrainCloud
                     // set up the callback event
                     BrainCloudCallbackEvent* event = new BrainCloudCallbackEvent();
                     event->callback = callback;
+                    event->ownedCallback = serverCall->getOwnedCallback();
                     event->m_service = serverCall->getService();
                     event->m_operation = serverCall->getOperation();
                     event->m_error = true;
@@ -461,7 +462,8 @@ namespace BrainCloud
 							_inProgress[i]->getService(),
 							_inProgress[i]->getOperation(),
 							*_inProgress[i]->getPayload(),
-							_inProgress[i]->getCallback()
+							_inProgress[i]->getCallback(),
+							_inProgress[i]->getOwnedCallback()
 							});
 					}
 
@@ -505,6 +507,7 @@ namespace BrainCloud
 				// set up the callback event
 				BrainCloudCallbackEvent* event = new BrainCloudCallbackEvent();
 				event->callback = callback;
+				event->ownedCallback = serverCall->getOwnedCallback();
 				event->m_service = serverCall->getService();
 				event->m_operation = serverCall->getOperation();
 				event->m_error = error;
@@ -1295,9 +1298,12 @@ namespace BrainCloud
 					_lastPacket[i].callback
 				);
 				
+				if (_lastPacket[i].ownedCallback)
+					retry->setOwnedCallback(_lastPacket[i].ownedCallback);
 				_commsRef->addToQueue(retry);
 			}
 
+			_lastPacket.clear();
 			if (_callback)
 			{
 				_callback->autoReconnectSuccess(jsonData);

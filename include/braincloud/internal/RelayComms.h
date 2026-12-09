@@ -10,6 +10,7 @@
 #include "braincloud/RelayChannel.h"
 #include "braincloud/RelayConnectionType.h"
 #include "braincloud/internal/IRelaySocket.h"
+#include "json/json.h"
 
 #include <atomic>
 #include <chrono>
@@ -17,6 +18,7 @@
 #include <condition_variable>
 #include <string>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <vector>
 #include <unordered_map>
@@ -26,6 +28,7 @@ static const int MAX_RSMG_HISTORY = 50;
 namespace BrainCloud
 {
     class BrainCloudClient;
+    class DirectMeshTransport;
     class IRelayConnectCallback;
     class IRelayCallback;
     class IRelaySystemCallback;
@@ -48,6 +51,10 @@ namespace BrainCloud
         void endMatch(const Json::Value& jsonPayload);
         void disconnect();
         bool isConnected() const;
+        bool resumeDirect();
+        void enableDirectStatus(bool enable);
+        bool isDirectStatusEnabled() const;
+        eRelayConnectionType getConnectionType() const;
         int getPing() const;
         void setPingInterval(int intervalMS);
         const std::string& getOwnerProfileId() const;
@@ -70,7 +77,8 @@ namespace BrainCloud
             ConnectSuccess,
             ConnectFailure,
             Relay,
-            System
+            System,
+            DirectStatus
         };
 
         struct Event
@@ -153,7 +161,8 @@ namespace BrainCloud
 
         void queueConnectSuccessEvent(const std::string& jsonString);
         void queueErrorEvent(const std::string& message);
-        void queueSystemEvent(const std::string& jsonString);
+        void queueSystemEvent(const std::string& jsonString, EventType type = EventType::System);
+        void updateDirectStatus(std::chrono::steady_clock::time_point now);
         void queueRelayEvent(int netId, const uint8_t* pData, int size);
         Json::Value buildConnectionRequest();
         void sendPing();
@@ -165,6 +174,7 @@ namespace BrainCloud
 
         void onRecv(const uint8_t* data, int size);
         void onRSMG(const uint8_t* data, int size);
+        void onSystemMessage(const Json::Value& json, const std::string& message);
         void onPONG();
         void onRelay(const uint8_t* data, int size);
         void onAck(const uint8_t* data);
@@ -177,7 +187,9 @@ namespace BrainCloud
         bool m_loggingPackets = true;
 
         // Connection
-        eRelayConnectionType m_connectionType;
+        eRelayConnectionType m_connectionType = eRelayConnectionType::INVALID;
+        std::unique_ptr<DirectMeshTransport> m_directMesh;
+        std::unique_ptr<DirectMeshTransport> m_heldDirectMesh;
         ConnectOptions m_connectOptions;
         bool m_isSocketConnected = false;
         bool m_resendConnectRequest = false;
@@ -192,6 +204,10 @@ namespace BrainCloud
         IRelayConnectCallback* m_pRelayConnectCallback = nullptr;
         IRelayCallback* m_pRelayCallback = nullptr;
         IRelaySystemCallback* m_pSystemCallback = nullptr;
+        bool m_directStatusEnabled = false;
+        Json::Value m_lastDirectStatusKey;
+        std::chrono::steady_clock::time_point m_lastDirectStatusCheck{};
+        std::chrono::steady_clock::time_point m_lastDirectStatusEvent{};
 
         // Ping
         int m_ping = 999;
