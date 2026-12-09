@@ -18,6 +18,14 @@ namespace
     constexpr size_t HISTORY = 600;
     constexpr std::chrono::seconds RESUME_WINDOW(60);
     constexpr std::chrono::seconds KEEP_MAPPING_INTERVAL(5);
+    constexpr std::chrono::seconds PEER_TIMEOUT(10);
+    constexpr std::chrono::seconds PEER_QUIET_THRESHOLD(2);
+    constexpr std::chrono::seconds RELIABLE_PACKET_TIMEOUT(10);
+    constexpr std::chrono::seconds CONTROL_TIMEOUT(5);
+    constexpr std::chrono::milliseconds CONTROL_RESEND_INTERVAL(200);
+    constexpr std::chrono::seconds END_MATCH_RECEIVE_GRACE(1);
+    constexpr std::chrono::seconds END_MATCH_SEND_GRACE(5);
+    constexpr std::chrono::seconds SIMULTANEOUS_LEAVE_WINDOW(1);
 
     uint32_t readEpochCount(const DirectPacket::Header& header)
     {
@@ -170,10 +178,10 @@ bool DirectMeshTransport::closed() const { return !m_connection || !m_connection
 DirectMeshTransport::Health DirectMeshTransport::Peer::health(Clock::time_point now, Clock::time_point started) const
 {
     if (!connected)
-        return now - started >= std::chrono::seconds(60) ? Health::TimedOut : Health::Waiting;
+        return now - started >= RESUME_WINDOW ? Health::TimedOut : Health::Waiting;
     const auto silent = now - lastHeard;
-    if (silent >= std::chrono::seconds(10)) return Health::TimedOut;
-    return silent >= std::chrono::seconds(2) ? Health::Quiet : Health::Active;
+    if (silent >= PEER_TIMEOUT) return Health::TimedOut;
+    return silent >= PEER_QUIET_THRESHOLD ? Health::Quiet : Health::Active;
 }
 
 void DirectMeshTransport::sendTo(Peer& peer, const Bytes& packet)
@@ -263,7 +271,7 @@ void DirectMeshTransport::update(Clock::time_point now)
             continue;
         }
         const bool expired = std::any_of(peer.pending.begin(), peer.pending.end(), [&](const std::pair<const uint64_t, Pending>& packet) {
-            return now - packet.second.firstSent >= std::chrono::seconds(10);
+            return now - packet.second.firstSent >= RELIABLE_PACKET_TIMEOUT;
         });
         if (expired)
         {
@@ -589,7 +597,7 @@ void DirectMeshTransport::sendControl(uint8_t type, const Bytes& body, Clock::ti
 {
     const auto id = ++m_controlId;
     Control control{{{type, static_cast<uint8_t>(id >> 8), static_cast<uint8_t>(id)}, now,
-                      now + std::chrono::milliseconds(200), 200}, {}};
+                      now + CONTROL_RESEND_INTERVAL, static_cast<int>(CONTROL_RESEND_INTERVAL.count())}, {}};
     auto& packet = control.pending.packet;
     packet.insert(packet.end(), body.begin(), body.end());
     for (auto& peer : m_peers)
@@ -615,7 +623,7 @@ void DirectMeshTransport::updateControls(Clock::time_point now)
                                   now - peer.lostAt < RESUME_WINDOW;
             if (peer.lost && !heldSeat) control.awaiting.erase(peer.connection->netId);
         }
-        if (control.awaiting.empty() || now - pending.firstSent >= std::chrono::seconds(5))
+        if (control.awaiting.empty() || now - pending.firstSent >= CONTROL_TIMEOUT)
         {
             it = m_controls.erase(it);
             continue;
@@ -624,7 +632,7 @@ void DirectMeshTransport::updateControls(Clock::time_point now)
         {
             for (auto& peer : m_peers)
                 if (control.awaiting.count(peer.connection->netId)) sendTo(peer, pending.packet);
-            pending.nextSend = now + std::chrono::milliseconds(200);
+            pending.nextSend = now + CONTROL_RESEND_INTERVAL;
         }
         ++it;
     }
@@ -658,7 +666,7 @@ void DirectMeshTransport::finishMatch(const Json::Value& payload, Clock::time_po
     if (m_closing) return;
     if (received && *m_connection->lobbyOwnerCxId == m_self) roomStopped();
     m_closing = true;
-    m_closeAt = now + std::chrono::seconds(received ? 1 : 5);
+    m_closeAt = now + (received ? END_MATCH_RECEIVE_GRACE : END_MATCH_SEND_GRACE);
     Json::Value event;
     event["op"] = "END_MATCH";
     event["data"] = payload.isNull() ? Json::Value(Json::objectValue) : payload;
@@ -780,7 +788,7 @@ void DirectMeshTransport::disconnect(Clock::time_point now)
     }
     m_holdingSeat = true;
     m_closeAt = now + RESUME_WINDOW;
-    m_leftTogetherUntil = now + std::chrono::seconds(1);
+    m_leftTogetherUntil = now + SIMULTANEOUS_LEAVE_WINDOW;
     m_nextKeepMapping = now + KEEP_MAPPING_INTERVAL;
 }
 

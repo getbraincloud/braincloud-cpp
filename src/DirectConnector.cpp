@@ -20,6 +20,10 @@ namespace
     constexpr size_t MAX_PEERS = 40;
     constexpr size_t MAX_CANDIDATES = 16;
     constexpr size_t MAX_EARLY = 64;
+    constexpr std::chrono::seconds RESUME_TIMEOUT(60);
+    constexpr std::chrono::seconds KEEP_MAPPING_INTERVAL(5);
+    constexpr std::chrono::seconds PUNCH_ACK_TIMEOUT(5);
+    constexpr std::chrono::milliseconds PUNCH_INTERVAL(100);
 
     std::string operation(const Json::Value& event)
     {
@@ -486,7 +490,7 @@ void DirectConnector::roomReady(const Json::Value& data)
     if (m_state != State::Connected) return;
     m_roomReady = true;
     m_connection->keepAliveRateSecs = std::max(0, intField(connect, "keepAliveRateSecs", 0));
-    m_deadline = Clock::now() + std::chrono::seconds(60);
+    m_deadline = Clock::now() + RESUME_TIMEOUT;
 }
 
 void DirectConnector::update(bool enabled)
@@ -522,8 +526,8 @@ void DirectConnector::update(bool enabled)
         report();
         m_state = State::Connected;
         m_lastNote = "all peers reached";
-        m_deadline = now + std::chrono::seconds(60);
-        m_nextPunch = now + std::chrono::seconds(5);
+        m_deadline = now + RESUME_TIMEOUT;
+        m_nextPunch = now + KEEP_MAPPING_INTERVAL;
     }
 }
 
@@ -555,7 +559,7 @@ void DirectConnector::handlePacket(const uint8_t* datagram, size_t size, const S
     {
         const auto found = m_punches.find(id);
         if (found == m_punches.end() || found->second.peer != &peer ||
-            now - found->second.sent > std::chrono::seconds(5)) return;
+            now - found->second.sent > PUNCH_ACK_TIMEOUT) return;
         peer.moveAddress(from, header);
         if (!peer.reached)
         {
@@ -589,12 +593,12 @@ void DirectConnector::punch(Clock::time_point now)
 {
     for (auto iter = m_punches.begin(); iter != m_punches.end();)
     {
-        if (now - iter->second.sent > std::chrono::seconds(5)) iter = m_punches.erase(iter);
+        if (now - iter->second.sent > PUNCH_ACK_TIMEOUT) iter = m_punches.erase(iter);
         else ++iter;
     }
 
     const bool connected = m_state == State::Connected;
-    m_nextPunch = now + std::chrono::milliseconds(connected ? 5000 : 100);
+    m_nextPunch = now + (connected ? KEEP_MAPPING_INTERVAL : PUNCH_INTERVAL);
     for (auto& peer : m_connection->peers)
     {
         if (connected)

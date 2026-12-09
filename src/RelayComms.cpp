@@ -482,8 +482,9 @@ namespace BrainCloud
             return;
         if (playerMask == 0)
             return;
-        if (size > 1024)
+        if (size > MAX_PACKET_SIZE)
         {
+            if (m_directMesh) m_directMesh->disconnect(std::chrono::steady_clock::now());
             socketCleanup();
             queueErrorEvent("Relay Error: Packet is too big " + std::to_string(size) + " > max 1024");
             return;
@@ -1220,7 +1221,7 @@ namespace BrainCloud
                     break;
                 case EventType::DirectStatus:
                     if (!m_directStatusEnabled) break;
-                    // Fall through to the same system callback.
+                    [[fallthrough]];
                 case EventType::System:
                     if (m_pSystemCallback)
                     {
