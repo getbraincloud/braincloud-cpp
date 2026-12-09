@@ -29,6 +29,7 @@ namespace BrainCloud
 	struct BrainCloudCallbackEvent
 	{
 		IServerCallback* callback;
+		std::shared_ptr<IServerCallback> ownedCallback;
 		ServiceName m_service;
 		ServiceOperation m_operation;
 		bool m_error;

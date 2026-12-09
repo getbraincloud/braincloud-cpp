@@ -204,6 +204,43 @@ After adding to your Podfile, run the command:
 pod update
 ```
 
+## Direct Connect
+
+Direct Connect lets players in an eligible relay lobby use peer-to-peer UDP.
+Opt in after initializing the client with `getRelayService()->enableDirectConnect(true)`.
+The SDK checks UDP reachability after RTT connects and reports NAT capabilities.
+When the lobby sends `ROOM_READY`, pass that event to `connectFromRoomReady` with
+your preferred relay transport and connect callback. The SDK selects the direct
+mesh when pairing succeeds, or the hosted relay when the lobby falls back. Your
+existing send methods and relay callbacks work with both transports.
+
+Pairing exchanges candidate IP addresses with other members of the lobby. Local
+network candidates default off on iOS. To include them, use
+`setDirectConnectLocalAddresses(true)` when your app has local network permission.
+
+During a direct match, `resumeDirect()` retries peers lost to silence. A local
+departure holds the direct socket and keys for 60 seconds, so
+`connect(eRelayConnectionType::DIRECT, "", 0, "", lobbyId, callback)` can rejoin the same match during that
+window. Enable `enableDirectStatus(true)` to receive address-free
+`DIRECT_STATUS` system events for a loading screen or HUD.
+
+### Encryption
+
+Direct Connect supports HMAC-SHA256 authentication by default. Enable
+ChaCha20-Poly1305 if your lobbies need encrypted peer traffic:
+
+- **CMake:** Set `BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION=ON`. Apple builds generated
+  with Xcode or Ninja use CryptoKit. Other CMake builds use ChaCha20-Poly1305 from
+  the configured TLS provider, when available.
+- **Standalone Xcode project:** Set the `BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION`
+  build setting to `YES` when building the SDK. The resulting static library uses
+  CryptoKit and requires the Swift runtime at link time.
+- **CocoaPods:** Use `pod 'BrainCloudCpp/DirectConnectEncryption'` in your Podfile.
+
+With the CryptoKit provider, the SDK advertises encryption only on OS versions
+that provide it. A lobby requiring encryption uses the relay if a member only
+supports authentication.
+
 ## Troubleshooting
 
 Here are a few common errors that you may see on your first attempt to connect to brainCloud.

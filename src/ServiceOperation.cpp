@@ -400,6 +400,11 @@ namespace BrainCloud
 
 	// rtt registration
 	const ServiceOperation ServiceOperation::RequestClientConnection = ServiceOperation("REQUEST_CLIENT_CONNECTION");
+	const ServiceOperation ServiceOperation::SetNatInfo = ServiceOperation("SET_NAT_INFO");
+	const ServiceOperation ServiceOperation::SendDirectConnectCandidates = ServiceOperation("SEND_DIRECT_CONNECT_CANDIDATES");
+	const ServiceOperation ServiceOperation::DirectConnectResult = ServiceOperation("DIRECT_CONNECT_RESULT");
+	const ServiceOperation ServiceOperation::RoomKeepAlive = ServiceOperation("ROOM_KEEP_ALIVE");
+	const ServiceOperation ServiceOperation::RoomStopped = ServiceOperation("ROOM_STOPPED");
 
 	// chat
 	const ServiceOperation ServiceOperation::ChannelConnect = ServiceOperation("CHANNEL_CONNECT");

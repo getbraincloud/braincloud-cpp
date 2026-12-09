@@ -24,10 +24,12 @@ namespace BrainCloud
      */
     enum class eRelayConnectionType : int
     {
+        INVALID = -1, /* No active connection */
         UDP = 0, /* User Datagram Protocol */
         TCP = 1, /* Transmission Control Protocol */
         WS  = 2, /* WebSocket */
-        WSS = 3  /* WebSocket Secure */
+        WSS = 3, /* WebSocket Secure */
+        DIRECT = 4 /* Peer-to-peer UDP */
     };
 };
 

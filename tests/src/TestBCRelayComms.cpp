@@ -252,6 +252,8 @@ static void relayFullFlow(BrainCloudClient* bc, eRelayConnectionType connectionT
                     }
                     break;
                 case eRelayConnectionType::WS: port = connectionInfo["connectData"]["ports"]["ws"].asInt(); break;
+                case eRelayConnectionType::INVALID:
+                case eRelayConnectionType::DIRECT: FAIL() << "Expected a hosted relay transport";
             }
         }
         auto passcode = connectionInfo["passcode"].asString();
