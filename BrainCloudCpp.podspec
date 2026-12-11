@@ -39,8 +39,6 @@ Pod::Spec.new do |s|
   s.header_mappings_dir     = "include"
   s.preserve_paths          = "include/*", "include/**/*"
   s.public_header_files     = "include/braincloud/*.h", "include/braincloud/internal/*.h", "include/braincloud/internal/apple/*.h"
-  s.source_files            = "src/*.{c,cpp}", "src/apple/*.{c,m,cpp,mm}", "include/braincloud/*.h", "include/braincloud/internal/*.h", "include/braincloud/internal/apple/*.h"
-  s.exclude_files           = "src/DefaultSaveDataHelper.cpp", "src/DefaultGUID.cpp" , "src/DefaultFileUploader.cpp", "src/DefaultWebSocket.cpp", "src/DefaultPinger.cpp", "src/DefaultRelayWSSocket.cpp", "include/braincloud/internal/DefaultRelayWSSocket.h"
 
   # for use_frameworks!
   # to use development pod: change below to your full source code path
@@ -54,12 +52,26 @@ Pod::Spec.new do |s|
         'USER_HEADER_SEARCH_PATHS' => '"${PODS_TARGET_SRCROOT}/include" "${PODS_TARGET_SRCROOT}/include/braincloud/internal/apple"'
   }
 
-  s.default_subspecs = :none
+  s.swift_versions = ['5.0']
+  s.default_subspecs = 'Core'
+  s.subspec 'Core' do |core|
+    core.source_files = "src/*.{c,cpp}", "src/apple/*.{c,m,cpp,mm}",
+                        "include/braincloud/*.h", "include/braincloud/internal/*.h",
+                        "include/braincloud/internal/apple/*.h"
+    core.exclude_files = "src/DefaultSaveDataHelper.cpp", "src/DefaultGUID.cpp",
+                         "src/DefaultFileUploader.cpp", "src/DefaultWebSocket.cpp",
+                         "src/DefaultPinger.cpp", "src/DefaultRelayWSSocket.cpp",
+                         "include/braincloud/internal/DefaultRelayWSSocket.h",
+                         "include/braincloud/internal/DefaultWebSocket.h",
+                         "include/braincloud/internal/LwsPendingConnect.h"
+  end
+
   s.subspec 'DirectConnectEncryption' do |encryption|
     encryption.source_files = 'src/apple/BrainCloudDirectCrypto.swift'
-    encryption.swift_versions = ['5.0']
+    encryption.dependency 'BrainCloudCpp/Core'
     encryption.pod_target_xcconfig = {
-      'GCC_PREPROCESSOR_DEFINITIONS' => '$(inherited) BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION BC_DIRECT_PACKET_CRYPTOKIT'
+      'GCC_PREPROCESSOR_DEFINITIONS' => '$(inherited) BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION BC_DIRECT_PACKET_CRYPTOKIT',
+      'OTHER_SWIFT_FLAGS' => '$(inherited) -cxx-interoperability-mode=default'
     }
   end
 
