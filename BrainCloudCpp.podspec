@@ -11,7 +11,7 @@ Pod::Spec.new do |s|
 
   s.name     = "BrainCloudCpp"
 
-  s.version  = "6.1.1"
+  s.version  = "6.2.0"
 
   s.summary  = "The C++ client library for brainCloud."
   s.homepage = "http://getbraincloud.com/"
