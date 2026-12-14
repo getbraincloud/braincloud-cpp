@@ -27,6 +27,13 @@
 #endif
 #endif
 
+#if defined(__ANDROID__)
+#include <openssl/pem.h>
+#include <cstdio>
+#include <dirent.h>
+#include <string>
+#endif
+
 namespace BrainCloud
 {
     namespace TlsTrust
@@ -145,6 +152,41 @@ namespace BrainCloud
         }
 #endif
 
+#if defined(__ANDROID__)
+        // Loads each file rather than using it as a CApath: Android names them by OpenSSL's old subject hash.
+        static int addAndroidRoots(SSL_CTX* ctx)
+        {
+            // Android 14+ updates roots through the Conscrypt APEX; older versions only have /system.
+            static const char* const dirs[] = {
+                "/apex/com.android.conscrypt/cacerts",
+                "/system/etc/security/cacerts",
+            };
+            X509_STORE* store = SSL_CTX_get_cert_store(ctx);
+            for (const char* dir : dirs)
+            {
+                DIR* d = opendir(dir);
+                if (!d) continue;
+                int count = 0;
+                while (struct dirent* entry = readdir(d))
+                {
+                    if (entry->d_name[0] == '.') continue;
+                    std::string path = std::string(dir) + "/" + entry->d_name;
+                    FILE* f = std::fopen(path.c_str(), "r");
+                    if (!f) continue;
+                    X509* cert = PEM_read_X509(f, NULL, NULL, NULL);
+                    std::fclose(f);
+                    if (!cert) continue;
+                    if (X509_STORE_add_cert(store, cert) == 1) ++count;
+                    X509_free(cert);
+                }
+                closedir(d);
+                ERR_clear_error();
+                if (count > 0) return count;
+            }
+            return 0;
+        }
+#endif
+
 #if defined(__linux__) && !defined(__ANDROID__)
         static bool isFile(const char* path)
         {
@@ -183,7 +225,9 @@ namespace BrainCloud
             count = addWindowsRoots(ctx);
 #elif defined(__APPLE__) && TARGET_OS_OSX
             count = addMacRoots(ctx);
-#elif defined(__linux__) && !defined(__ANDROID__)
+#elif defined(__ANDROID__)
+            count = addAndroidRoots(ctx);
+#elif defined(__linux__)
             std::string bundle = systemCaBundle();
             if (!bundle.empty())
             {
@@ -191,8 +235,8 @@ namespace BrainCloud
                 ERR_clear_error();
             }
 #else
-            // Android and iOS rely on OpenSSL's default verify paths.
-            count = -1;
+            // No system store to read here (e.g. iOS CMake builds); OpenSSL's default paths are the build machine's.
+            if (SSL_CTX_set_default_verify_paths(ctx) != 1) ERR_clear_error();
 #endif
             if (count == 0)
                 std::cout << "TLS: no system root certificates found; secure connections will fail to verify" << std::endl;

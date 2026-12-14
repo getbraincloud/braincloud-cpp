@@ -10,14 +10,6 @@
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <memory>
-#elif defined(BC_DIRECT_PACKET_MBEDTLS)
-extern "C"
-{
-#include <mbedtls/constant_time.h>
-}
-#include <mbedtls/md.h>
-#include <mbedtls/platform_util.h>
-#include <mbedtls/chachapoly.h>
 #elif defined(__APPLE__)
 #include <CommonCrypto/CommonHMAC.h>
 #elif defined(_WIN32)
@@ -27,7 +19,7 @@ extern "C"
 #endif
 
 #if defined(BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION) && \
-    (defined(BC_DIRECT_PACKET_CRYPTOKIT) || defined(MBEDTLS_CHACHAPOLY_C) || \
+    (defined(BC_DIRECT_PACKET_CRYPTOKIT) || \
      (defined(BC_DIRECT_PACKET_OPENSSL) && OPENSSL_VERSION_NUMBER >= 0x10100000L && !defined(OPENSSL_NO_CHACHA) && !defined(OPENSSL_NO_POLY1305)))
 #define BC_DIRECT_PACKET_CHACHA
 #endif
@@ -67,8 +59,6 @@ namespace
     {
 #if defined(BC_DIRECT_PACKET_OPENSSL)
         OPENSSL_cleanse(key.data(), key.size());
-#elif defined(BC_DIRECT_PACKET_MBEDTLS)
-        mbedtls_platform_zeroize(key.data(), key.size());
 #else
         volatile uint8_t* bytes = key.data();
         for (size_t i = 0; i < key.size(); ++i) bytes[i] = 0;
@@ -80,10 +70,6 @@ namespace
         Key digest{};
 #if defined(BC_DIRECT_PACKET_OPENSSL)
         if (!HMAC(EVP_sha256(), key, static_cast<int>(keySize), data, size, digest.data(), nullptr))
-            throw std::runtime_error("Direct Connect HMAC-SHA256 failed");
-#elif defined(BC_DIRECT_PACKET_MBEDTLS)
-        if (mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
-                            key, keySize, data, size, digest.data()) != 0)
             throw std::runtime_error("Direct Connect HMAC-SHA256 failed");
 #elif defined(__APPLE__)
         CCHmac(kCCHmacAlgSHA256, key, keySize, data, size, digest.data());
@@ -113,8 +99,6 @@ namespace
     {
 #if defined(BC_DIRECT_PACKET_OPENSSL)
         return CRYPTO_memcmp(expected, received, TAG_LENGTH) == 0;
-#elif defined(BC_DIRECT_PACKET_MBEDTLS)
-        return mbedtls_ct_memcmp(expected, received, TAG_LENGTH) == 0;
 #else
         volatile uint8_t difference = 0;
         for (size_t i = 0; i < TAG_LENGTH; ++i)
@@ -137,18 +121,6 @@ namespace
                 input, 0, static_cast<int32_t>(size), output) == 0;
         return bc_cpp_direct_chacha20poly1305_open(key.data(), nonce.data(), header, HEADER_LENGTH,
             input, 0, static_cast<int32_t>(size + TAG_LENGTH), output) == 0;
-#elif defined(BC_DIRECT_PACKET_MBEDTLS)
-        mbedtls_chachapoly_context context;
-        mbedtls_chachapoly_init(&context);
-        int status = mbedtls_chachapoly_setkey(&context, key.data());
-        if (status == 0 && encrypt)
-            status = mbedtls_chachapoly_encrypt_and_tag(&context, size, nonce.data(),
-                header, HEADER_LENGTH, input, output, output + size);
-        if (status == 0 && !encrypt)
-            status = mbedtls_chachapoly_auth_decrypt(&context, size, nonce.data(),
-                header, HEADER_LENGTH, input + size, input, output);
-        mbedtls_chachapoly_free(&context);
-        return status == 0;
 #else
         std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> context(
             EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free);
