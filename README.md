@@ -55,16 +55,16 @@ Steps (Command lines are done in PowerShell):
 
 ## TLS
 
-RTT and relay websockets use libwebsockets on **OpenSSL 3.5 or newer** on every platform (Android uses the OpenSSL bundled in `lib/android`). OpenSSL 3.5 negotiates TLS 1.3 with the post-quantum hybrid key exchange X25519MLKEM768 by default. CMake stops with an error if it only finds an older OpenSSL.
+RTT and relay websockets use libwebsockets on **OpenSSL 1.1.1 or newer** (Android uses the OpenSSL bundled in `lib/android`). With **OpenSSL 3.5 or newer**, TLS 1.3 also uses the post-quantum hybrid key exchange X25519MLKEM768 by default. With an older OpenSSL, CMake prints a warning and RTT uses TLS without it.
 
 - **vcpkg (recommended).** `vcpkg.json` lists OpenSSL, plus curl built on that same OpenSSL for Linux HTTP. Configure with the vcpkg toolchain and vcpkg builds them:
    ```bash
    cmake -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake ..
    ```
    Use the triplet `x64-windows-static-md` on Windows so OpenSSL links statically.
-- **Your own OpenSSL.** Set `OPENSSL_ROOT_DIR` to an OpenSSL 3.5+ install. On Linux, libcurl must be built against the same OpenSSL.
+- **Your own OpenSSL.** The system OpenSSL works (`libssl-dev` on Linux, `brew install openssl@3` on macOS, which CMake finds automatically). Set `OPENSSL_ROOT_DIR` to use another install. On Linux, libcurl must be built against the same OpenSSL.
 
-Server certificates are verified against the operating system's trusted roots: the Windows certificate store, the macOS keychain (including roots added by an administrator or MDM), and the distribution's CA bundle on Linux (`SSL_CERT_FILE` overrides it).
+Server certificates are verified against the operating system's trusted roots: the Windows certificate store, the macOS keychain (including roots added by an administrator or MDM), the distribution's CA bundle on Linux (`SSL_CERT_FILE` overrides it), and the system CA store on Android.
 
 `SSL_ALLOW_SELFSIGNED` is a development-only option, off by default. When on, RTT accepts self-signed certificates and the `SSL_DISABLED` environment variable turns off curl's certificate checks. Never ship a build with it on.
 
@@ -76,7 +76,7 @@ Prerequisis:
 - A C++ compiler
 - Ninja optional for faster build
 - CMake https://cmake.org/
-- vcpkg https://vcpkg.io/en/ (provides OpenSSL 3.5+ and curl, see [TLS](#tls))
+- vcpkg https://vcpkg.io/en/ (optional, provides OpenSSL 3.5+ and curl, see [TLS](#tls))
 - uuid-dev and zlib on Linux
 - pthread
 
@@ -165,7 +165,7 @@ Find the directory where the `CMakeLists.txt` resides. For example, if this is a
     target_link_libraries(${PROJECT_NAME} ${libs})
     ```
 
-   brainCloud needs OpenSSL 3.5+ on desktop platforms (see [TLS](#tls)). With vcpkg, either add `openssl` (version 3.5.0 or newer, and `curl` with the `openssl` feature on Linux) to your own `vcpkg.json`, or point vcpkg at brainCloud's manifest with `-DVCPKG_MANIFEST_DIR=/path/to/braincloud-cpp`.
+   brainCloud needs OpenSSL 1.1.1+ on desktop platforms, and 3.5+ for the post-quantum key exchange (see [TLS](#tls)). With vcpkg, either add `openssl` (version 3.5.0 or newer, and `curl` with the `openssl` feature on Linux) to your own `vcpkg.json`, or point vcpkg at brainCloud's manifest with `-DVCPKG_MANIFEST_DIR=/path/to/braincloud-cpp`.
 
 4. **For Android apps only**, don't forget to add `INTERNET` permission to your `AndroidManifest.xml` or else brainCloud won't work.
    ```xml
@@ -379,7 +379,7 @@ To run unit tests locally, you can use the autobuild script runtests.sh or runte
 ## Attributions
 
 The brainCloud C++ library uses [libwebsockets v4.3-stable](https://github.com/warmcat/libwebsockets/commit/58af7b44) for RTT,
-on [OpenSSL](https://www.openssl.org/) 3.5 or newer (Apache License 2.0).
+on [OpenSSL](https://www.openssl.org/) (Apache License 2.0).
 And redistributes public domain library [JsonCpp](https://github.com/getbraincloud/braincloud-jsoncpp.git).
 
 ### Cocoapod Depenencies

@@ -44,12 +44,6 @@ option(SSL_ALLOW_SELFSIGNED "Accept self-signed certificates for RTT (developmen
 option(BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION "Enable Direct Connect ChaCha20-Poly1305" OFF)
 option(USE_CURL_WIN "Force use libCurl on Win32" OFF)
 
-if(DEFINED SSL_ALLOW_SELFSIGNED)
-    set(SSL_ALLOW_SELFSIGNED 1)
-else()
-    set(SSL_ALLOW_SELFSIGNED 0)
-endif()
-
 #=============================================================================
 # Definitions
 #=============================================================================
@@ -520,7 +514,7 @@ elseif (WIN32)
 endif()
 
 if (USE_LIBWEBSOCKETS)
-    # RTT TLS is OpenSSL 3.5+ everywhere: TLS 1.3 with the post-quantum X25519MLKEM768 key exchange.
+    # RTT TLS is OpenSSL. 3.5+ (vcpkg.json, bundled Android) negotiates the post-quantum X25519MLKEM768 key exchange by default.
     if (ANDROID)
         set(LWS_OPENSSL_LIBRARIES "${BC_DIR}/lib/android/libs/${ANDROID_ABI}/libssl.a;${BC_DIR}/lib/android/libs/${ANDROID_ABI}/libcrypto.a")
         set(LWS_OPENSSL_INCLUDE_DIRS "${BC_DIR}/lib/android/include/")
@@ -530,13 +524,27 @@ if (USE_LIBWEBSOCKETS)
         option(LWS_SSL_CLIENT_USE_OS_CA_CERTS "SSL support should make use of the OS-installed CA root certs" OFF)
         message("brainCloud Building RTT with the bundled Android OpenSSL")
     else()
-        find_package(OpenSSL 3.5)
+        # Homebrew's OpenSSL isn't on CMake's default search path.
+        if (CMAKE_SYSTEM_NAME STREQUAL Darwin AND NOT VCPKG_TOOLCHAIN AND NOT OPENSSL_ROOT_DIR AND NOT DEFINED ENV{OPENSSL_ROOT_DIR})
+            execute_process(COMMAND brew --prefix openssl@3
+                    OUTPUT_VARIABLE _bc_brew_ssl OUTPUT_STRIP_TRAILING_WHITESPACE
+                    RESULT_VARIABLE _bc_brew_rc ERROR_QUIET)
+            if (_bc_brew_rc EQUAL 0 AND EXISTS "${_bc_brew_ssl}")
+                set(OPENSSL_ROOT_DIR "${_bc_brew_ssl}")
+            endif()
+        endif()
+        find_package(OpenSSL 1.1.1)
         if (NOT OPENSSL_FOUND)
-            message(FATAL_ERROR "brainCloud needs OpenSSL 3.5 or newer for RTT (found '${OPENSSL_VERSION}'). "
-                    "Configure with the vcpkg toolchain, which installs it from vcpkg.json, or set OPENSSL_ROOT_DIR.")
+            message(FATAL_ERROR "brainCloud needs OpenSSL 1.1.1 or newer for RTT (found '${OPENSSL_VERSION}'). "
+                    "Install it (libssl-dev, brew install openssl@3), set OPENSSL_ROOT_DIR, or configure with the vcpkg toolchain.")
         endif()
         list(APPEND libs OpenSSL::SSL OpenSSL::Crypto)
-        message("brainCloud Building RTT with OpenSSL ${OPENSSL_VERSION}")
+        if (OPENSSL_VERSION VERSION_LESS 3.5)
+            message(WARNING "brainCloud Building RTT with OpenSSL ${OPENSSL_VERSION}: TLS works, but the post-quantum "
+                    "X25519MLKEM768 key exchange needs OpenSSL 3.5+ (the vcpkg toolchain provides it from vcpkg.json).")
+        else()
+            message("brainCloud Building RTT with OpenSSL ${OPENSSL_VERSION} (post-quantum key exchange available)")
+        endif()
     endif()
 
     set(LWS_WITH_SSL ON CACHE BOOL "Use OpenSSL" FORCE)
@@ -565,13 +573,18 @@ if (USE_LIBWEBSOCKETS)
 
     add_subdirectory("${BC_LWS_DIR}")
 
-    # lws publishes OpenSSL's include dir; vcpkg puts it under the build dir, which CMake won't export.
-    if (NOT ANDROID AND OPENSSL_INCLUDE_DIR)
+    # lws publishes OpenSSL's include dir, which CMake won't export: vcpkg's is under the build dir, Android's under the source dir.
+    if (ANDROID)
+        set(_bc_ssl_inc "${LWS_OPENSSL_INCLUDE_DIRS}")
+    else()
+        set(_bc_ssl_inc "${OPENSSL_INCLUDE_DIR}")
+    endif()
+    if (_bc_ssl_inc)
         get_target_property(_bc_lws_incs websockets INTERFACE_INCLUDE_DIRECTORIES)
         if (_bc_lws_incs)
             set(_bc_lws_fixed "")
             foreach(_bc_inc IN LISTS _bc_lws_incs)
-                if (_bc_inc STREQUAL OPENSSL_INCLUDE_DIR)
+                if (_bc_inc STREQUAL _bc_ssl_inc)
                     list(APPEND _bc_lws_fixed "$<BUILD_INTERFACE:${_bc_inc}>")
                 else()
                     list(APPEND _bc_lws_fixed "${_bc_inc}")

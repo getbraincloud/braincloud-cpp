@@ -118,6 +118,9 @@ void TestResult::printStackTrace()
     }
 
     free(symbol);
+#elif defined(__ANDROID__) && __ANDROID_API__ < 33
+    // backtrace() needs API 33.
+    std::cout << "Stack trace unavailable on this Android API level\n";
 #else
     const int maxFrames = 64;
     void* frames[maxFrames];

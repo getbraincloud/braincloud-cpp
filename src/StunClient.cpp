@@ -17,6 +17,10 @@
 #if !defined(__EMSCRIPTEN__) && !(defined(TARGET_OS_WATCH) && TARGET_OS_WATCH)
 #define BC_STUN_UDP
 #ifdef _WIN32
+// windows.h (via winsock2.h) otherwise defines min/max macros that break std::min.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #pragma comment(lib, "Ws2_32.lib")

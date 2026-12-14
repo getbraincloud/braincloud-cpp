@@ -53,9 +53,11 @@ namespace BrainCloud
         static int addWindowsRoots(SSL_CTX* ctx)
         {
             // OpenSSL 3.2+ reads the Windows ROOT store directly.
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L
             if (SSL_CTX_load_verify_store(ctx, "org.openssl.winstore:") == 1)
                 return -1;
             ERR_clear_error();
+#endif
 
             HCERTSTORE hStore = CertOpenSystemStoreW(0, L"ROOT");
             if (!hStore) return 0;
