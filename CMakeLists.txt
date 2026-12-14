@@ -41,6 +41,14 @@ endif()
 option(BUILD_TESTS "brainCloud Unit Tests" OFF)
 # Development only: RTT accepts self-signed certificates. Never ship with this on.
 option(SSL_ALLOW_SELFSIGNED "Accept self-signed certificates for RTT (development only)" OFF)
+option(BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION "Enable Direct Connect ChaCha20-Poly1305" OFF)
+option(USE_CURL_WIN "Force use libCurl on Win32" OFF)
+
+if(DEFINED SSL_ALLOW_SELFSIGNED)
+    set(SSL_ALLOW_SELFSIGNED 1)
+else()
+    set(SSL_ALLOW_SELFSIGNED 0)
+endif()
 
 #=============================================================================
 # Definitions
@@ -401,6 +409,10 @@ add_library(brainCloud STATIC
         src/OperationParam.cpp
         src/Platform.cpp
         src/RTTComms.cpp
+        src/StunClient.cpp
+        src/DirectConnector.cpp
+        src/DirectMeshTransport.cpp
+        src/DirectPacket.cpp
         src/RelayComms.cpp
         src/SaveDataHelper.cpp
         src/ServerCall.cpp
@@ -667,6 +679,29 @@ endfunction()
 # Setup includes and linked libraries
 target_include_directories(brainCloud PUBLIC "include" ${includes})
 target_link_libraries(brainCloud PUBLIC ${libs})
+
+if (USE_LIBWEBSOCKETS)
+    if (BC_USE_OPENSSL)
+        target_compile_definitions(brainCloud PRIVATE BC_DIRECT_PACKET_OPENSSL)
+        if (NOT ANDROID)
+            target_link_libraries(brainCloud PUBLIC OpenSSL::Crypto)
+        endif()
+    else()
+        target_compile_definitions(brainCloud PRIVATE BC_DIRECT_PACKET_MBEDTLS)
+    endif()
+endif()
+if (BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION)
+    target_compile_definitions(brainCloud PRIVATE BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION)
+    # CMake's Swift language is supported by Xcode and Ninja. Other generators keep
+    # the selected TLS library as the cipher provider.
+    if (APPLE AND (XCODE OR CMAKE_GENERATOR MATCHES "^Ninja"))
+        enable_language(Swift)
+        add_library(brainCloudDirectCrypto STATIC src/apple/BrainCloudDirectCrypto.swift)
+        set_target_properties(brainCloudDirectCrypto PROPERTIES Swift_LANGUAGE_VERSION 5)
+        target_compile_definitions(brainCloud PRIVATE BC_DIRECT_PACKET_CRYPTOKIT)
+        target_link_libraries(brainCloud PUBLIC brainCloudDirectCrypto)
+    endif()
+endif()
 
 
 # Compile flags

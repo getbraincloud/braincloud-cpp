@@ -127,6 +127,7 @@ namespace BrainCloud
         ServiceOperation operation;
         Json::Value payload;
         IServerCallback* callback;
+        std::shared_ptr<IServerCallback> ownedCallback;
     };
 
     class AutoReconnectAuthCallback final : public IServerCallback

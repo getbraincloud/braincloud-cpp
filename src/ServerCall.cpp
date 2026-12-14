@@ -53,6 +53,12 @@ namespace BrainCloud {
      *
      * @return Json::Value
      */
+    void ServerCall::setOwnedCallback(std::shared_ptr<IServerCallback> callback)
+    {
+        _ownedCallback = std::move(callback);
+        _callback = _ownedCallback.get();
+    }
+
     const Json::Value * ServerCall::getPayload( )
     {
         _payload["service"] = _service.getValue();

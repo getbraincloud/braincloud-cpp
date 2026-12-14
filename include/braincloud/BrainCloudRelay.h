@@ -23,6 +23,15 @@ namespace BrainCloud
     class IRelaySystemCallback;
     class RelayComms;
 
+    struct RelayConnectOptions
+    {
+        std::string host;
+        int port = 0;
+        std::string passcode;
+        std::string lobbyId;
+        bool ssl = false;
+    };
+
     static const uint64_t TO_ALL_PLAYERS = 0x000000FFFFFFFFFF;
 
 	class BrainCloudRelay
@@ -46,10 +55,36 @@ namespace BrainCloud
          */
         void connect(eRelayConnectionType connectionType, const std::string& host, int port, const std::string& passcode, const std::string& lobbyId, IRelayConnectCallback* callback);
 
+        // Accepts a complete ROOM_READY event or its data object.
+        void connectFromRoomReady(eRelayConnectionType preferredType, bool useSsl,
+                                  const std::string& roomReadyJson, IRelayConnectCallback* callback);
+        bool tryGetConnectOptionsFromRoomReady(eRelayConnectionType preferredType, bool useSsl,
+            const std::string& roomReadyJson, eRelayConnectionType& connectionType,
+            RelayConnectOptions& options, std::string& error) const;
+
+        // Re-punches peers lost to silence in the current direct match.
+        bool resumeDirect();
+
+        // Send address-free DIRECT_STATUS diagnostics to the registered system callback.
+        // Disabled by default. Reports changes and refreshes active timers once a second.
+        void enableDirectStatus(bool enable);
+        bool isDirectStatusEnabled() const;
+        bool isDirect() const;
+        eRelayConnectionType getConnectionType() const;
+
         /**
          * Disconnects from the relay server
          */
         void disconnect();
+
+        // Direct Connect defaults off and lasts through RTT reconnects and logins until initialize().
+        // Opting in can share this player's addresses with other lobby members during pairing.
+        void enableDirectConnect(bool enable);
+        bool isDirectConnectEnabled() const;
+
+        // Include LAN candidates by default except on iOS, where they require local network access.
+        void setDirectConnectLocalAddresses(bool include);
+        bool getDirectConnectLocalAddresses() const;
 
         /**
          * Requests to end the current match on the relay server
@@ -118,6 +153,13 @@ namespace BrainCloud
          * Register callback for RelayServer system messages.
          *
          * @param callback Called whenever a system message was received. function(json)
+         *
+         * # DIRECT_STATUS
+         * Enabled by enableDirectStatus. Reports the network test and connection stage,
+         * with each peer's net ID, link state, RTT and time silent in milliseconds.
+         * Stages: None, Gathering, Punching, Reached, Failed and Connected.
+         * Peer states: punching, reached, waiting, connected, quiet, left and lost.
+         * Unknown or inapplicable timings are -1. The event contains no addresses.
          *
          * # CONNECT
          * Received when a new member connects to the server.

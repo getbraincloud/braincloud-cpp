@@ -8,6 +8,8 @@
 #include "braincloud/IServerCallback.h"
 #include "braincloud/ServiceName.h"
 #include "braincloud/BrainCloudRTT.h"
+#include "braincloud/internal/StunClient.h"
+#include "braincloud/internal/DirectStatus.h"
 
 #include "json/json.h"
 
@@ -17,10 +19,13 @@
 #include <string>
 #include <vector>
 #include <condition_variable>
+#include <chrono>
 
 namespace BrainCloud
 {
     class BrainCloudClient;
+    class DirectConnector;
+    struct DirectConnection;
     class BrainCloudWSSocket;
     class IRTTConnectCallback;
     class IRTTCallback;
@@ -47,6 +52,15 @@ namespace BrainCloud
         BrainCloudRTT::RTTConnectionStatus getConnectionStatus();
         void enableLogging(bool isEnabled);
         const std::string& getConnectionId();
+
+        void enableDirectConnect(bool enable);
+        bool isDirectConnectEnabled() const;
+        void setDirectConnectLocalAddresses(bool include);
+        bool getDirectConnectLocalAddresses() const;
+        std::unique_ptr<DirectConnection> takeDirectConnection(const std::string& lobbyId);
+
+        DirectStatus getDirectAttemptStatus(std::chrono::steady_clock::time_point now) const;
+        void fillDirectNetworkStatus(Json::Value& status) const;
 
         void runCallbacks();
         void registerRTTCallback(const ServiceName& serviceName, IRTTCallback* callback);
@@ -93,6 +107,23 @@ namespace BrainCloud
         bool send(const Json::Value& jsonData);
         void onRecv(const std::string& message);
         void processRttMessage(const Json::Value& json, const std::string& message);
+
+        void startDirectProbe();
+        void cancelDirectProbe();
+        void updateDirectProbe();
+        void sendNatReport(const StunClient::Report& report);
+
+        // Only the RTT socket thread sets the acknowledgement flag. The callback thread owns
+        // the settings and selects which probe result belongs to the current connection.
+        std::atomic<bool> _directRttConnected{false};
+        bool _directConnectEnabled = false;
+        bool _directIncludeLocalAddresses;
+        bool _natReported = false;
+        StunClient::Configuration _stun;
+        struct NatStatus;
+        std::shared_ptr<NatStatus> _natStatus;
+        std::shared_ptr<StunClient::Probe> _directProbe;
+        std::unique_ptr<DirectConnector> _directConnector;
 
         bool _isInitialized;
 

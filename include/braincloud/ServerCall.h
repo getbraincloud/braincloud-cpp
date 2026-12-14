@@ -13,6 +13,7 @@
 
 
 #include <map>
+#include <memory>
 #include <string>
 #include "json/json.h"
 #include "braincloud/IServerCallback.h"
@@ -36,6 +37,8 @@ namespace BrainCloud {
 
         IServerCallback *    getCallback( ) const               { return( _callback ); }
         const Json::Value *  getPayload( );
+        void setOwnedCallback(std::shared_ptr<IServerCallback> callback);
+        const std::shared_ptr<IServerCallback>& getOwnedCallback() const { return _ownedCallback; }
         ServiceOperation     getOperation( ) const              { return( _operation ); }
         ServiceName          getService( ) const                { return( _service ); }
         std::string          getPostPayload( ) const            { return( _postPayload ); }
@@ -48,6 +51,7 @@ namespace BrainCloud {
     private:
 
         IServerCallback *                   _callback;
+        std::shared_ptr<IServerCallback>    _ownedCallback;
         Json::Value                         _data;
         ServiceOperation                    _operation;
         ServiceName                         _service;
