@@ -12,10 +12,6 @@
 #include <libwebsockets.h>
 #include <lws_config.h>
 
-#if defined(BC_MBEDTLS_OFF)
-#include <openssl/x509.h>
-#endif
-
 #include <atomic>
 #include <condition_variable>
 #include <map>
@@ -42,10 +38,6 @@ namespace BrainCloud
         virtual std::string recv();
 
         virtual void close();
-#if defined(BC_MBEDTLS_OFF) && !defined(BC_SSL_ALLOW_SELFSIGNED)
-        void addExtraRootCerts(SSL_CTX *);
-        void addCertString(std::string certString, SSL_CTX *ssl_ctx);
-#endif
     protected:
         friend class IWebSocket;
 

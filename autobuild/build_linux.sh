@@ -19,20 +19,20 @@ fi
 rm -rf artifacts
 mkdir artifacts
 
-# assumption libcurl4-openssl-dev is installed. To install...
-# sudo apt-get install libcurl4-openssl-dev
+# vcpkg provides OpenSSL 3.5+ and curl built on it; set VCPKG_ROOT to your vcpkg folder.
+VCPKG_TOOLCHAIN="-DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
 
 # build debug/release targets
 
 mkdir -p artifacts/linux_debug
 pushd artifacts/linux_debug
-cmake -GNinja -DCMAKE_BUILD_TYPE=DEBUG ../..
+cmake -GNinja "$VCPKG_TOOLCHAIN" -DCMAKE_BUILD_TYPE=DEBUG ../..
 cmake --build . --config Debug -j 8
 popd
 
 mkdir -p artifacts/linux_release
 pushd artifacts/linux_release
-cmake -GNinja -DCMAKE_BUILD_TYPE=RELEASE ../..
+cmake -GNinja "$VCPKG_TOOLCHAIN" -DCMAKE_BUILD_TYPE=RELEASE ../..
 cmake --build . --config Release -j 8
 popd
 

@@ -61,6 +61,7 @@ Pod::Spec.new do |s|
     core.exclude_files = "src/DefaultSaveDataHelper.cpp", "src/DefaultGUID.cpp",
                          "src/DefaultFileUploader.cpp", "src/DefaultWebSocket.cpp",
                          "src/DefaultPinger.cpp", "src/DefaultRelayWSSocket.cpp",
+                         "src/TlsTrust.cpp", "include/braincloud/internal/TlsTrust.h",
                          "include/braincloud/internal/DefaultRelayWSSocket.h",
                          "include/braincloud/internal/DefaultWebSocket.h",
                          "include/braincloud/internal/LwsPendingConnect.h"
