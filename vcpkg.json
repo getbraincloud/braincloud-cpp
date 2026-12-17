@@ -9,6 +9,10 @@
       "platform": "!android & !uwp"
     },
     {
+      "name": "zlib",
+      "platform": "windows & !uwp"
+    },
+    {
       "name": "curl",
       "default-features": false,
       "features": [ "openssl" ],

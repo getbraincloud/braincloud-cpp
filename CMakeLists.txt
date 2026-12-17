@@ -95,7 +95,6 @@ endif()
 set (BC_DIR "${PROJECT_SOURCE_DIR}")
 set (OS_SPECIFIC_SRCS "")
 set (OS_SPECIFIC_INCS "")
-set (ZLIB_INCLUDE_DIR "${BC_DIR}/include/zlib")
 
 file(GLOB_RECURSE JSONCPP_INCS_FILES "${BC_DIR}/lib/jsoncpp-1.0.0/*.h")
 file(GLOB_RECURSE JSONCPP_SRCS_FILES "${BC_DIR}/lib/jsoncpp-1.0.0/*.cpp")
@@ -454,6 +453,7 @@ if (APPLE)
             ${BC_SECURITY_LIB}
 			${BC_Z_LIB})
 elseif (LINUX)
+    set(ZLIB_INCLUDE_DIR "${BC_DIR}/include/zlib")
     find_package(CURL REQUIRED)
 
     find_package(UUID REQUIRED)
@@ -492,26 +492,16 @@ elseif (ANDROID)
 
 elseif (WIN32)
 
-	find_library(BC_ZLIB zlib
-			"${BC_DIR}/lib/zlib")
-	
-	include_directories(${ZLIB_INCLUDE_DIR})  # Ensure the headers are found
-	
-	if(NOT BC_ZLIB)
-		message(FATAL_ERROR "ZLIB NOT FOUND IN ${BC_DIR}/lib/zlib")
-	else()
-		message(STATUS "FOUND ZLIB: ${BC_ZLIB}")
-	endif()
-	
-	list(APPEND libs 
-				${BC_ZLIB}
-				bcrypt) # SecureRandom
-	
     find_package(Socket)
-    list(APPEND libs ${Socket_LIBRARIES})
+    list(APPEND libs bcrypt ${Socket_LIBRARIES})
     if (UWP)
-        list(APPEND libs msxml6)
+        # Only UWP uses the bundled zlib DLL and its import headers.
+        include_directories("${BC_DIR}/include/zlib")
+        list(APPEND libs "${BC_DIR}/lib/zlib/zlib.lib" msxml6)
     else()
+        # Use the same zlib headers and linkage as libcurl in both Debug and Release.
+        find_package(ZLIB REQUIRED)
+        list(APPEND libs ZLIB::ZLIB)
         # Desktop HTTPS uses OpenSSL even on hosts without Schannel TLS 1.3.
         # 7.71 added Windows native CA support for the OpenSSL backend.
         find_package(CURL 7.71 REQUIRED)

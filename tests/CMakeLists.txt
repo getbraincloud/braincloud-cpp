@@ -51,7 +51,7 @@ if (APPLE)
 	find_library(FOUNDATION_LIB Foundation)
 	find_library(SECURITY_LIB Security)
 	target_link_libraries(bctests PUBLIC ${GAMEKIT_LIB} ${COREFOUNDATION_LIB} ${FOUNDATION_LIB} ${SECURITY_LIB})
-else()
+elseif (UWP)
 	set(ZLIB_DLL "${BC_DIR}/lib/zlib/zlib1.dll")
 	
 	add_custom_command(TARGET bctests POST_BUILD 
