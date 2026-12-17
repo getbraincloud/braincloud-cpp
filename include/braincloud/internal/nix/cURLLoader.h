@@ -7,13 +7,14 @@
 #ifndef _CURLLOADER_H_
 #define _CURLLOADER_H_
 
-#ifndef WIN32
+#ifndef _WIN32
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #else
-    #include <WinSock2.h>
-    #include <Windows.h>
+    #include <thread>
+    #include <winsock2.h>
+    #include <windows.h>
     #if defined(USE_PTHREAD)
         // compilers later than vs2010 define the timespec struct
         #if (_MSC_VER > 1600)
@@ -24,9 +25,8 @@
 
 #if defined(USE_PTHREAD)
 #include <pthread.h>
-#else
-#include <atomic>
 #endif
+#include <atomic>
 
 #include <string>
 
@@ -70,12 +70,15 @@ namespace BrainCloud
 
         static void     loadThreadCurl(cURLLoader *);
 
+#ifdef _WIN32
+        static int checkCancelled(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t);
+#else
         static curl_socket_t openSocket(void *data, curlsocktype purpose, struct curl_sockaddr *addr);
+#endif
         static size_t   readData(char *, size_t, size_t, void *);
         static size_t   writeData(char *, size_t, size_t, void *);
         static size_t   writeHeader(char *, size_t, size_t, void *);
 
-        static bool     _initialized;
         static long     _timeoutInterval;
 
 #if defined(USE_PTHREAD)
@@ -89,14 +92,11 @@ namespace BrainCloud
         std::atomic<bool> _threadRunning;
 #endif
 
-#if ( defined(GAMECLIENT_DEBUGLEVEL)  &&  GAMECLIENT_DEBUGLEVEL > 0 )
-		void printCurlVersion();
-#endif
-
-#ifndef WIN32
+#ifndef _WIN32
         int             _socket;
 #else
-        SOCKET          _socket;
+        std::atomic<bool> _cancelRequested;
+        std::thread _worker;
 #endif
     };
 }

@@ -57,12 +57,14 @@ Steps (Command lines are done in PowerShell):
 
 RTT and relay websockets use libwebsockets on **OpenSSL 1.1.1 or newer** (Android uses the OpenSSL bundled in `lib/android`). With **OpenSSL 3.5 or newer**, TLS 1.3 also uses the post-quantum hybrid key exchange X25519MLKEM768 by default. With an older OpenSSL, CMake prints a warning and RTT uses TLS without it.
 
-- **vcpkg (recommended).** `vcpkg.json` lists OpenSSL, plus curl built on that same OpenSSL for Linux HTTP. Configure with the vcpkg toolchain and vcpkg builds them:
+Desktop Windows CMake builds use **libcurl 7.71+ with OpenSSL** for API requests, uploads and HTTPS pings. TLS 1.3 can be negotiated even when Windows Schannel lacks support. The client still accepts TLS 1.2 when required by the server. UWP continues to use MSXML.
+
+- **vcpkg (recommended).** `vcpkg.json` lists OpenSSL, plus curl built on that same OpenSSL for Linux and desktop Windows HTTP. Configure with the vcpkg toolchain and vcpkg builds them:
    ```bash
    cmake -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake ..
    ```
-   Use the triplet `x64-windows-static-md` on Windows so OpenSSL links statically.
-- **Your own OpenSSL.** The system OpenSSL works (`libssl-dev` on Linux, `brew install openssl@3` on macOS, which CMake finds automatically). Set `OPENSSL_ROOT_DIR` to use another install. On Linux, libcurl must be built against the same OpenSSL.
+   Use the triplet `x64-windows-static-md` on Windows so libcurl and OpenSSL link statically.
+- **Your own OpenSSL.** The system OpenSSL works (`libssl-dev` on Linux, `brew install openssl@3` on macOS, which CMake finds automatically). Set `OPENSSL_ROOT_DIR` to use another install. On Linux and desktop Windows, libcurl must be built against the same OpenSSL.
 
 Server certificates are verified against the operating system's trusted roots: the Windows certificate store, the macOS keychain (including roots added by an administrator or MDM), the distribution's CA bundle on Linux (`SSL_CERT_FILE` overrides it), and the system CA store on Android.
 
@@ -165,7 +167,7 @@ Find the directory where the `CMakeLists.txt` resides. For example, if this is a
     target_link_libraries(${PROJECT_NAME} ${libs})
     ```
 
-   brainCloud needs OpenSSL 1.1.1+ on desktop platforms, and 3.5+ for the post-quantum key exchange (see [TLS](#tls)). With vcpkg, either add `openssl` (version 3.5.0 or newer, and `curl` with the `openssl` feature on Linux) to your own `vcpkg.json`, or point vcpkg at brainCloud's manifest with `-DVCPKG_MANIFEST_DIR=/path/to/braincloud-cpp`.
+   brainCloud needs OpenSSL 1.1.1+ on desktop platforms, and 3.5+ for the post-quantum key exchange (see [TLS](#tls)). With vcpkg, either add `openssl` (version 3.5.0 or newer, and `curl` with default features disabled and the `openssl` feature on Linux and desktop Windows) to your own `vcpkg.json`, or point vcpkg at brainCloud's manifest with `-DVCPKG_MANIFEST_DIR=/path/to/braincloud-cpp`.
 
 4. **For Android apps only**, don't forget to add `INTERNET` permission to your `AndroidManifest.xml` or else brainCloud won't work.
    ```xml
@@ -229,6 +231,9 @@ ChaCha20-Poly1305 if your lobbies need encrypted peer traffic:
   build setting to `YES` when building the SDK. The resulting static library uses
   CryptoKit and requires the Swift runtime at link time.
 - **CocoaPods:** Use `pod 'BrainCloudCpp/DirectConnectEncryption'` in your Podfile.
+  CocoaPods builds the CryptoKit bridge as a separate Swift target. When using
+  a local `:path` checkout, also declare `pod 'BrainCloudDirectCrypto', :path => cpp_source`
+  with the same path as the C++ pod.
 
 With the CryptoKit provider, the SDK advertises encryption only on OS versions
 that provide it. A lobby requiring encryption uses the relay if a member only

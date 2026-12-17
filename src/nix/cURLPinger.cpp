@@ -1,6 +1,6 @@
 #include "braincloud/internal/nix/cURLPinger.h"
 
-#include "curl/curl.h"
+#include "braincloud/internal/nix/cURLTls.h"
 
 #include <chrono>
 
@@ -19,13 +19,15 @@ namespace BrainCloud
         if (!curl)
             return 999;
 
+        configureCurlTls(curl);
+
         // curl requires a scheme to parse the URL correctly.
         // GameLift targets are plain hostnames (curl defaults to http://:80).
         // EdgeGap targets are "ip:port" with no scheme — prepend http:// so curl
         // resolves the host and port correctly for the TCP-only handshake.
         std::string curlUrl = (url.find("://") == std::string::npos) ? "http://" + url : url;
         curl_easy_setopt(curl, CURLOPT_URL, curlUrl.c_str());
-        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 2);
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 2L);
         // CONNECT_ONLY: perform only the TCP handshake and return.
         // This avoids sending an HTTP request to a relay server that doesn't speak HTTP,
         // and gives an accurate RTT measurement regardless of what's listening on the port.

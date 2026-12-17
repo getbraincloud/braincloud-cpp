@@ -2,12 +2,6 @@
 #include <TargetConditionals.h>
 #endif
 
-#if defined(WIN32)
-#include <stdio.h>
-FILE _iob[] = { *stdin, *stdout, *stderr };
-extern "C" FILE * __cdecl __iob_func(void) { return _iob; }
-#endif
-
 #if (!defined(TARGET_OS_WATCH) || TARGET_OS_WATCH == 0) // necessary as cocoapods doesn't allow per platform source files
 
 
@@ -464,7 +458,9 @@ namespace BrainCloud
         rc = curl_easy_perform(curl);
         if (rc == CURLE_OK)
         {
-            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &fileUploader->_httpStatus);
+            long status = 0;
+            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+            fileUploader->_httpStatus = static_cast<int>(status);
             
             if (fileUploader->_httpStatus == HTTP_OK)
             {

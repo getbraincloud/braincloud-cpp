@@ -52,7 +52,6 @@ Pod::Spec.new do |s|
         'USER_HEADER_SEARCH_PATHS' => '"${PODS_TARGET_SRCROOT}/include" "${PODS_TARGET_SRCROOT}/include/braincloud/internal/apple"'
   }
 
-  s.swift_versions = ['5.0']
   s.default_subspecs = 'Core'
   s.subspec 'Core' do |core|
     core.source_files = "src/*.{c,cpp}", "src/apple/*.{c,m,cpp,mm}",
@@ -68,11 +67,11 @@ Pod::Spec.new do |s|
   end
 
   s.subspec 'DirectConnectEncryption' do |encryption|
-    encryption.source_files = 'src/apple/BrainCloudDirectCrypto.swift'
+    # A separate Swift target keeps the C++ umbrella header out of the Swift compiler.
+    encryption.dependency 'BrainCloudDirectCrypto', s.version.to_s
     encryption.dependency 'BrainCloudCpp/Core'
     encryption.pod_target_xcconfig = {
-      'GCC_PREPROCESSOR_DEFINITIONS' => '$(inherited) BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION BC_DIRECT_PACKET_CRYPTOKIT',
-      'OTHER_SWIFT_FLAGS' => '$(inherited) -cxx-interoperability-mode=default'
+      'GCC_PREPROCESSOR_DEFINITIONS' => '$(inherited) BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION BC_DIRECT_PACKET_CRYPTOKIT'
     }
   end
 

@@ -3,8 +3,8 @@
 
 #include <stdio.h>
 #if defined(WIN32)
-#include <WinSock2.h>
-#include <Windows.h>
+#include <winsock2.h>
+#include <windows.h>
 #endif
 #include "braincloud/internal/Mutex.h"
 #include <string>

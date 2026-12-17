@@ -42,7 +42,6 @@ option(BUILD_TESTS "brainCloud Unit Tests" OFF)
 # Development only: RTT accepts self-signed certificates. Never ship with this on.
 option(SSL_ALLOW_SELFSIGNED "Accept self-signed certificates for RTT (development only)" OFF)
 option(BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION "Enable Direct Connect ChaCha20-Poly1305" OFF)
-option(USE_CURL_WIN "Force use libCurl on Win32" OFF)
 
 #=============================================================================
 # Definitions
@@ -111,7 +110,7 @@ if (APPLE)
             "src/apple/nsFileUploader.mm"
             "src/apple/nsPinger.mm"
             "src/apple/nsURLLoader.mm")
-elseif (WIN32)
+elseif (UWP)
     list(APPEND OS_SPECIFIC_INCS
             "include/braincloud/internal/win/XMLHTTPRequestCallback.h"
             "include/braincloud/internal/win/XMLHTTPRequestFileUploader.h"
@@ -508,9 +507,16 @@ elseif (WIN32)
 				${BC_ZLIB}
 				bcrypt) # SecureRandom
 	
-    # HTTP goes through msxml6 (the OS TLS stack).
     find_package(Socket)
-    list(APPEND libs msxml6 ${Socket_LIBRARIES})
+    list(APPEND libs ${Socket_LIBRARIES})
+    if (UWP)
+        list(APPEND libs msxml6)
+    else()
+        # Desktop HTTPS uses OpenSSL even on hosts without Schannel TLS 1.3.
+        # 7.71 added Windows native CA support for the OpenSSL backend.
+        find_package(CURL 7.71 REQUIRED)
+        list(APPEND libs CURL::libcurl)
+    endif()
 endif()
 
 if (USE_LIBWEBSOCKETS)

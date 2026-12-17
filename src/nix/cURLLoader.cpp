@@ -5,11 +5,8 @@
 #if (!defined(TARGET_OS_WATCH) || TARGET_OS_WATCH == 0)// necessary as cocoapods doesn't allow per platform source files
 
 
-#if ( defined(GAMECLIENT_DEBUGLEVEL)  &&  GAMECLIENT_DEBUGLEVEL > 0 )
+#ifdef __ANDROID__
 #include <iostream>
-#if defined(USE_PTHREAD)
-#include <gnu/libc-version.h>
-#endif
 #endif
 #include <cctype>
 
@@ -40,7 +37,7 @@ namespace BrainCloud
         return new cURLLoader();
     }
 
-    bool cURLLoader::_initialized = false;
+    static std::once_flag s_curlInit;
     long cURLLoader::_timeoutInterval = 5000;
 
     static CURLSH* s_curlShare = nullptr;
@@ -67,22 +64,24 @@ namespace BrainCloud
     cURLLoader::cURLLoader()
         : _threadRunning(false)
     {
-#ifndef WIN32
+#ifndef _WIN32
         _socket = -1;
 #else
-        _socket = INVALID_SOCKET;
+        _cancelRequested = false;
 #endif
 
 #if defined(USE_PTHREAD)
         memset(&_threadId, 0, sizeof(pthread_t));
         memset(&_threadAttributes, 0, sizeof(_threadAttributes));
 #endif
-		printCurlVersion();
     }
 
     cURLLoader::~cURLLoader()
     {
         close();
+#ifdef _WIN32
+        if (_worker.joinable()) _worker.join();
+#endif
     }
 
     /**
@@ -90,21 +89,16 @@ namespace BrainCloud
      */
     void cURLLoader::close()
     {
-        // We can stop loading the page by killing its thread.
         if (_threadRunning)
         {
-            // close socket directly to kill the curl request more quickly (WAT !??)
-#ifndef WIN32
+#ifndef _WIN32
             if (_socket >= 0)
             {
                 ::close(_socket);
             }
 #else
-            if (_socket != INVALID_SOCKET)
-            {
-                shutdown(_socket, SD_BOTH);
-                closesocket(_socket);
-            }
+            // Let libcurl close its own socket, including during TLS negotiation.
+            _cancelRequested = true;
 #endif
 #if defined(USE_PTHREAD)
             pthread_attr_destroy(&_threadAttributes);
@@ -121,12 +115,16 @@ namespace BrainCloud
      */
     void cURLLoader::load(URLRequest const & urlRequest)
     {
-        // Assume the specified URL in the request is valid.
+        close();
+#ifdef _WIN32
+        if (_worker.joinable()) _worker.join();
+        _cancelRequested = false;
+#endif
         setRequest(urlRequest);
 
-        if (!_initialized)
-        {
+        std::call_once(s_curlInit, []() {
             curl_global_init(CURL_GLOBAL_ALL);
+#ifdef SIGPIPE
             // SIGPIPE is sent when writing to a socket whose remote end has closed.
             // CURLOPT_NOSIGNAL suppresses SIGALRM only — it does not suppress SIGPIPE.
             // With connection pooling, a cached connection may be dead (server closed
@@ -134,17 +132,17 @@ namespace BrainCloud
             // triggers SIGPIPE, killing the process. Ignoring it lets curl receive
             // EPIPE instead, properly close the dead connection, and retry fresh.
             std::signal(SIGPIPE, SIG_IGN);
+#endif
             s_curlShare = curl_share_init();
+            if (!s_curlShare) return;
+            // On Windows share TLS sessions only, never live connections across threads.
+#ifndef _WIN32
             curl_share_setopt(s_curlShare, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
+#endif
             curl_share_setopt(s_curlShare, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
             curl_share_setopt(s_curlShare, CURLSHOPT_LOCKFUNC, curlShareLock);
             curl_share_setopt(s_curlShare, CURLSHOPT_UNLOCKFUNC, curlShareUnlock);
-            _initialized = true;
-        }
-
-        // load is sometimes called while prev thread is processing
-        // so make sure to cleanup beforehand...
-        close();
+        });
 
 #if defined(USE_PTHREAD)
         // Start up a thread to load the web page.
@@ -179,8 +177,11 @@ namespace BrainCloud
         }  // end if
 #else
         _threadRunning = true;
-        auto thread = std::thread(loadThread, this);
-        thread.detach();
+#ifdef _WIN32
+        _worker = std::thread(loadThread, this);
+#else
+        std::thread(loadThread, this).detach();
+#endif
 #endif
     }
 
@@ -366,24 +367,19 @@ namespace BrainCloud
     }
     */
 
+#ifdef _WIN32
+    int cURLLoader::checkCancelled(void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+    {
+        return static_cast<cURLLoader*>(data)->_cancelRequested ? 1 : 0;
+    }
+#else
     curl_socket_t cURLLoader::openSocket(void *data, curlsocktype purpose, struct curl_sockaddr *addr)
     {
         cURLLoader * loader = (cURLLoader*)data;
         loader->_socket = socket(addr->family, addr->socktype, addr->protocol);
         return loader->_socket;
     }
-
-    /*
-    size_t abort_payload(void *ptr, size_t size, size_t nmemb, SOCKET *curl_socket) {
-        SOCKET l_socket = INVALID_SOCKET;
-        swap(l_socket, *curl_socket);
-        if (l_socket != INVALID_SOCKET) {
-            shutdown(l_socket, SD_BOTH);
-            closesocket(l_socket);
-        }
-        return CURL_READFUNC_ABORT;
-    }
-    */
+#endif
 
     /**
      * Use libCurl to load up the web page.
@@ -429,8 +425,14 @@ namespace BrainCloud
 
             curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
 
+#ifdef _WIN32
+            curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, checkCancelled);
+            curl_easy_setopt(curl, CURLOPT_XFERINFODATA, loader);
+            curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+#else
             curl_easy_setopt(curl, CURLOPT_OPENSOCKETFUNCTION, openSocket);
             curl_easy_setopt(curl, CURLOPT_OPENSOCKETDATA, loader);
+#endif
 
             if (s_curlShare)
                 curl_easy_setopt(curl, CURLOPT_SHARE, s_curlShare);
@@ -452,9 +454,6 @@ namespace BrainCloud
 #endif
 			configureCurlTls(curl);
 
-            //curl_easy_setopt(curl, CURLOPT_DEBUGFUNCTION, my_trace);
-            curl_easy_setopt(curl, CURLOPT_VERBOSE, 1L);
-			
 			//Enable keep alive to hold shared connections open between requests
 			curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
 			curl_easy_setopt(curl, CURLOPT_TCP_KEEPIDLE, 30L);
@@ -465,7 +464,7 @@ namespace BrainCloud
             {
                 curl_easy_setopt(curl, CURLOPT_NOSIGNAL, (long)1);
                 curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, _timeoutInterval);
-				curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 10000);
+				curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
             }
 
             // Determine the type of request being made.
@@ -492,8 +491,8 @@ namespace BrainCloud
                 curl_easy_setopt(curl, CURLOPT_URL, loader->getRequest().getUrl().c_str());
 
                 // Create all of the form data.
-                curl_easy_setopt(curl, CURLOPT_POST, 1);
-                curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, loader->getRequest().getData().length());
+                curl_easy_setopt(curl, CURLOPT_POST, 1L);
+                curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(loader->getRequest().getData().length()));
                 curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, loader->getRequest().getData().c_str());
 
                 rc = curl_easy_perform(curl);
@@ -504,8 +503,8 @@ namespace BrainCloud
                 curl_easy_setopt(curl, CURLOPT_URL, loader->getRequest().getUrl().c_str());
 
                 // Create all of the form data.
-                curl_easy_setopt(curl, CURLOPT_UPLOAD, 1);
-                curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, loader->getRequest().getData().length());
+                curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
+                curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(loader->getRequest().getData().length()));
                 curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, loader->getRequest().getData().c_str());
 
                 rc = curl_easy_perform(curl);
@@ -556,36 +555,11 @@ namespace BrainCloud
         }
         else
         {
-            URLResponse response;
-            response.setStatusCode(HTTP_CLIENT_NETWORK_ERROR);
-            response.setReasonPhrase("cURL Out of Memory");
-            //loader->getClient()->handleError(response);
+            loader->_urlResponse.setStatusCode(HTTP_CLIENT_NETWORK_ERROR);
+            loader->_urlResponse.setReasonPhrase("Failed to initialize libcurl");
         }
-        loader->_threadRunning = false; // This is not even atomic !!!
+        loader->_threadRunning = false;
     }
-	
-	void cURLLoader::printCurlVersion()
-	{
-		curl_version_info_data *info = curl_version_info(CURLVERSION_NOW);
-
-		std::cout << "libcurl version: " << info->version << std::endl;
-		std::cout << "SSL version: " << (info->ssl_version ? info->ssl_version : "none") << std::endl;
-		std::cout << "libz version: " << (info->libz_version ? info->libz_version : "none") << std::endl;
-
-		if (info->protocols)
-		{
-			std::cout << "Supported protocols: ";
-			for (const char *const *proto = info->protocols; *proto; ++proto)
-			{
-				std::cout << *proto << " ";
-			}
-			std::cout << std::endl;
-		}
-		
-#if defined(USE_PTHREAD)
-		std::cout << "glibc version: " << gnu_get_libc_version() << std::endl;
-#endif
-	}
 }
 
 #endif
